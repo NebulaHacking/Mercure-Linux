@@ -505,9 +505,12 @@ def cmd_maj(a):
     ecrire_etat(etat)
     print(f"\n  {accent('✓')} Système à jour.")
     noyau = not Path(f"/usr/lib/modules/{os.uname().release}").exists()
-    dire("fini", message="Le système est à jour.", redemarrer=noyau)
+    bureau = "mercure-systeme" in plan
+    dire("fini", message="Le système est à jour.", redemarrer=noyau, session=bureau and not noyau)
     if noyau:
         print(f"  {alerte('!')} Nouveau noyau : redémarre quand tu peux.")
+    elif bureau:
+        print(f"  {alerte('!')} Mercure a changé : ferme ta session et reconnecte-toi pour voir les nouveautés.")
 
 
 def cmd_restaurer(a):
