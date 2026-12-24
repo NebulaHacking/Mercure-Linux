@@ -140,7 +140,7 @@ Item {
             Label {
                 width: parent.width
                 visible: text && root.st === "fini"
-                text: HubEngine.result.session ? "Ferme puis rouvre ta session pour activer tes nouveaux droits."
+                text: HubEngine.result.session ? "Ferme puis rouvre ta session pour finir."
                     : HubEngine.result.redemarrer ? "Un nouveau noyau est installé : redémarre quand tu peux." : ""
                 color: Theme.alert
                 wrapMode: Text.WordWrap
