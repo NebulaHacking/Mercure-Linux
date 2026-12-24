@@ -1,0 +1,21 @@
+/* Verre sombre Mercure pour les applications GTK 4 */
+:root {
+  --window-bg-color: rgba(18, 24, 25, .80);
+  --window-fg-color: #e8edeb;
+  --view-bg-color: rgba(18, 24, 25, .30);
+  --view-fg-color: #e8edeb;
+  --headerbar-bg-color: transparent;
+  --headerbar-backdrop-color: transparent;
+  --headerbar-shade-color: transparent;
+  --sidebar-bg-color: rgba(8, 12, 13, .34);
+  --sidebar-backdrop-color: rgba(8, 12, 13, .34);
+  --popover-bg-color: #1d2526;
+  --dialog-bg-color: #1a2122;
+  --card-bg-color: rgba(255, 255, 255, .06);
+  --accent-bg-color: #a9c8c0;
+  --accent-fg-color: #101617;
+  --accent-color: #a9c8c0;
+}
+window.background { background-color: var(--window-bg-color); }
+/* GTK demande lui-même le flou au bureau */
+window.background { backdrop-filter: blur(24px); }

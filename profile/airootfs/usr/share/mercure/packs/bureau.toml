@@ -1,0 +1,34 @@
+nom = "Bureautique"
+description = "Documents, courriel, PDF, notes et impression."
+ordre = 3
+glyphe = "\U000f00d6"
+
+[composants.suite]
+nom = "LibreOffice : textes, tableaux, présentations, en français"
+recommande = true
+paquets = ["libreoffice-fresh", "libreoffice-fresh-fr", "hunspell", "hyphen-fr", "mythes-fr", "ttf-liberation", "ttf-carlito", "ttf-caladea"]
+
+[composants.pdf]
+nom = "PDF : lire, annoter, réorganiser"
+recommande = true
+paquets = ["papers", "xournalpp", "pdfarranger"]
+
+[composants.courriel]
+nom = "Courriel et agenda : Thunderbird"
+recommande = true
+paquets = ["thunderbird", "thunderbird-i18n-fr"]
+
+[composants.notes]
+nom = "Notes : Obsidian"
+recommande = true
+paquets = ["obsidian"]
+
+[composants.impression]
+nom = "Imprimantes et scanners : détection et réglages"
+paquets = ["cups", "cups-pdf", "cups-filters", "system-config-printer", "ipp-usb", "sane", "sane-airscan", "simple-scan", "avahi"]
+unites = ["cups.socket", "avahi-daemon.service"]
+
+[composants.utiles]
+nom = "Petits outils : images, calculatrice, agenda"
+recommande = true
+paquets = ["loupe", "gnome-calculator", "gnome-calendar"]

@@ -1,0 +1,591 @@
+#!/usr/bin/env python3
+"""mercure : installe et retire les tool packs, met le système à jour.
+
+Un pack est un fichier TOML dans /usr/share/mercure/packs. Le moteur ne fait que
+trois choses à pacman : une mise à jour complète avec des paquets en plus, un
+changement de marquage, un retrait. L'état vit dans /var/lib/mercure/packs.json.
+Avec --json, la commande parle à Mercure Hub : un événement JSON par ligne en sortie,
+« oui » ou « annuler » en entrée. Le reste va dans /var/log/mercure.log.
+"""
+import argparse, fcntl, json, os, pwd, re, shutil, signal, subprocess, sys, tempfile, textwrap, threading, time, tomllib
+from pathlib import Path
+
+PACKS = Path(os.environ.get("MERCURE_PACKS", "/usr/share/mercure/packs"))
+STATE = Path("/var/lib/mercure/packs.json")
+LOCK = Path("/run/mercure.lock")
+JOURNAL = Path("/var/log/mercure.log")
+CACHE = Path("/var/cache/pacman/pkg")
+LIVE = Path("/run/archiso").exists()
+INSTANTANE = re.search(r"\bmercure\.instantane=(\d+)", Path("/proc/cmdline").read_text())   # démarré depuis le menu
+TTY = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+
+class Erreur(Exception):
+    pass
+
+
+# ── Affichage ────────────────────────────────────────────────────────────────
+def c(code, s): return f"\033[{code}m{s}\033[0m" if TTY else str(s)
+def fort(s): return c("1", s)
+def doux(s): return c("38;2;163;176;172", s)
+def accent(s): return c("38;2;169;200;192", s)
+def alerte(s): return c("38;2;224;160;140", s)
+def largeur(): return min(shutil.get_terminal_size().columns, 100)
+
+
+def taille(octets):
+    return f"{octets / 1e9:.1f} Go" if octets >= 1e9 else f"{max(octets / 1e6, 0):.0f} Mo"
+
+
+def colonnes(marque, nom, texte, n=14):
+    vide = " " * (n + 6)
+    lignes = textwrap.wrap(texte, max(30, largeur() - len(vide))) or [""]
+    print(f"  {marque} {fort(f'{nom:<{n}}')}  {lignes[0]}")
+    for ligne in lignes[1:]:
+        print(vide + ligne)
+
+
+def confirmer(question, oui, **plan):
+    if CANAL:
+        dire("plan", instantane=instantanes_actifs() and not LIVE, essai=LIVE, **plan)
+        return sys.stdin.readline().strip() == "oui"
+    if oui:
+        return True
+    if not sys.stdin.isatty():
+        raise Erreur("Pas de terminal pour confirmer. Ajoute --oui.")
+    return input(f"\n{question} [O/n] ").strip().lower() in ("", "o", "oui", "y", "yes")
+
+
+# ── Dialogue avec Mercure Hub ────────────────────────────────────────────────
+CANAL = None
+
+
+def ouvrir_canal():
+    """Garde la sortie d'origine pour les événements ; tout le reste part au journal."""
+    global CANAL
+    CANAL = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+    fd = os.open(JOURNAL, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    os.dup2(fd, 1)
+    os.dup2(fd, 2)
+    print(f"\n=== {time.strftime('%F %T')} mercure {' '.join(sys.argv[1:])}", flush=True)
+
+
+def dire(genre, **contenu):
+    if CANAL:
+        try:
+            CANAL.write(json.dumps({"type": genre} | contenu, ensure_ascii=False) + "\n")
+        except OSError:
+            pass   # l'app est partie : on termine quand même proprement
+
+
+class Annule(Exception):
+    pass
+
+
+ETAPES = {":: Retrieving packages": "telechargement", "checking keyring": "verification",
+          "checking package integrity": "verification", ":: Running pre-transaction": "instantane",
+          ":: Processing package changes": "paquets", ":: Running post-transaction": "finitions"}
+
+
+def pacman(*args, octets=0):
+    """Lance pacman. Pour Mercure Hub, traduit sa sortie en événements."""
+    if not CANAL:
+        return lance("pacman", *args).returncode
+    debut, etape, total, fait, coupe = time.time(), "preparation", 0, 0, False
+    p = subprocess.Popen(["stdbuf", "-oL", "pacman", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, errors="replace", env=os.environ | {"LC_ALL": "C.UTF-8"})
+    dire("etape", etape=etape)
+
+    def telecharge():
+        while p.poll() is None and etape in ("preparation", "telechargement"):
+            recu = 0
+            for f in CACHE.rglob("*.pkg.tar.*"):
+                try:
+                    st = f.stat()
+                    recu += st.st_size if st.st_ctime >= debut and not f.name.endswith(".sig") else 0
+                except OSError:
+                    pass
+            if etape == "telechargement":
+                dire("progres", fait=min(recu, octets), total=octets)
+            time.sleep(0.4)
+
+    def ecoute():
+        nonlocal coupe
+        while recu := os.read(0, 256):
+            # Une fois les paquets en cours de pose, on ne coupe plus.
+            if b"annuler" in recu and etape == "telechargement" and any(CACHE.rglob("*.part")):
+                coupe = True
+                p.send_signal(signal.SIGINT)
+
+    if octets:
+        threading.Thread(target=telecharge, daemon=True).start()
+    threading.Thread(target=ecoute, daemon=True).start()
+    for ligne in p.stdout:
+        print(ligne, end="", flush=True)
+        ligne = ligne.strip()
+        for debut_ligne, e in ETAPES.items():
+            if ligne.startswith(debut_ligne) and e != etape:
+                etape = e
+                dire("etape", etape=e, annulable=e == "telechargement")
+        if m := re.match(r"Packages? \((\d+)\)", ligne):
+            total = int(m[1])
+        elif etape == "paquets" and (m := re.match(r"(?:re)?(?:install|upgrad|downgrad|remov)ing (\S+?)\.\.\.", ligne)):
+            fait += 1
+            dire("progres", fait=fait, total=total, nom=m[1])
+    code = p.wait()
+    if coupe and code:
+        raise Annule
+    return code
+
+
+# ── Packs et état ────────────────────────────────────────────────────────────
+def packs():
+    out = {}
+    for f in sorted(PACKS.glob("*.toml")):
+        try:
+            p = tomllib.loads(f.read_text())
+            for comp in p["composants"].values():
+                comp["nom"], comp["paquets"]
+        except (tomllib.TOMLDecodeError, KeyError) as e:
+            raise Erreur(f"Pack illisible : {f.name} ({e})")
+        out[f.stem] = p
+    return dict(sorted(out.items(), key=lambda kv: kv[1].get("ordre", 99)))
+
+
+def pack(tous, nom):
+    if nom not in tous:
+        raise Erreur(f"Pack inconnu : {nom}. Packs disponibles : {', '.join(tous)}.")
+    return tous[nom]
+
+
+def lire_etat():
+    vide = {"packs": {}, "paquets": [], "unites": [], "groupes": []}
+    try:
+        return vide | json.loads(STATE.read_text())
+    except FileNotFoundError:
+        return vide
+
+
+def ecrire_etat(e):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(e, indent=2, ensure_ascii=False) + "\n")
+    tmp.replace(STATE)
+
+
+def cartes_graphiques():
+    noms = {"0x10de": "nvidia", "0x1002": "amd", "0x8086": "intel"}
+    trouve = set()
+    for d in Path("/sys/bus/pci/devices").glob("*"):
+        if (d / "class").read_text().startswith("0x03"):
+            trouve.add(noms.get((d / "vendor").read_text().strip(), "autre"))
+    # Avec NVIDIA, les bibliothèques 32 bits doivent suivre le pilote en place.
+    if "nvidia" in trouve and not installe("nvidia-utils"):
+        trouve = trouve - {"nvidia"} | {"nouveau"}
+    return trouve or {"autre"}
+
+
+def paquets_de(comp):
+    out = list(comp["paquets"])
+    selon = comp.get("selon_carte", {})
+    for g in cartes_graphiques() if selon else ():
+        out += selon.get(g, [])
+    return out
+
+
+def tous_les(tous, etat, cle):
+    """Valeurs (paquets, unités, groupes, options) voulues par les composants installés."""
+    out = []
+    for nom, ids in etat["packs"].items():
+        for i in ids:
+            comp = tous.get(nom, {}).get("composants", {}).get(i)
+            if comp:
+                out += paquets_de(comp) if cle == "paquets" else comp.get(cle, [])
+    return list(dict.fromkeys(out))
+
+
+# ── pacman ───────────────────────────────────────────────────────────────────
+def lance(*cmd, **kw): return subprocess.run(cmd, text=True, **kw)
+def sortie(*cmd): return lance(*cmd, capture_output=True, env=os.environ | {"LC_ALL": "C"}).stdout.split()
+def installe(p): return lance("pacman", "-Qq", p, capture_output=True).returncode == 0
+
+
+def deplie(paquets):
+    """Remplace les groupes pacman par leurs membres."""
+    if not paquets:   # sans argument, pacman -Sg liste tous les groupes
+        return []
+    groupes = {}
+    for ligne in lance("pacman", "-Sg", *paquets, capture_output=True).stdout.splitlines():
+        g, p = ligne.split()
+        groupes.setdefault(g, []).append(p)
+    return list(dict.fromkeys(m for p in paquets for m in groupes.get(p, [p])))
+
+
+def prevoir(paquets):
+    """Calcule la transaction sur une copie des bases : si on s'arrête là, le
+    système n'est pas laissé avec des bases plus récentes que ses paquets."""
+    with tempfile.TemporaryDirectory(prefix="mercure-") as tmp:
+        os.chmod(tmp, 0o755)   # pacman télécharge avec un utilisateur sans droits
+        (Path(tmp) / "local").symlink_to("/var/lib/pacman/local")
+        r = lance("pacman", "-Sy", "--dbpath", tmp, "--logfile", "/dev/null", capture_output=True)
+        if r.returncode:
+            raise Erreur("Impossible de joindre les dépôts Arch. Vérifie la connexion.\n  "
+                         + r.stderr.strip().splitlines()[-1])
+        r = lance("pacman", "-Su", "--needed", "--noconfirm", "--print", "--print-format", "%n %s",
+                  "--dbpath", tmp, "--logfile", "/dev/null", *paquets, capture_output=True)
+        if r.returncode:
+            raise Erreur("pacman refuse cette installation :\n" + r.stderr.strip())
+    lignes = [l.split() for l in r.stdout.splitlines() if len(l.split()) == 2 and l.split()[1].isdigit()]
+    return {n: int(s) for n, s in lignes}
+
+
+def echec(suite):
+    return Erreur(f"pacman a échoué. {suite} " + (f"Détail dans {JOURNAL}." if CANAL else "Le message est ci-dessus."))
+
+
+def transaction(paquets, plan):
+    if pacman("-Syu", "--needed", "--noconfirm", *paquets, octets=sum(plan.values())):
+        raise echec("Rien n'a été enregistré.")
+
+
+def resume(plan):
+    """Ce que Mercure Hub affiche avant de demander confirmation."""
+    la = set(sortie("pacman", "-Qq"))
+    return {"paquets": sorted(plan), "nouveaux": sum(n not in la for n in plan), "octets": sum(plan.values())}
+
+
+def instantanes_actifs():
+    try:
+        conf = Path("/etc/conf.d/snapper").read_text()
+    except FileNotFoundError:
+        return False
+    return installe("snap-pac") and any(
+        l.startswith("SNAPPER_CONFIGS=") and l.split("=", 1)[1].strip('" ') for l in conf.splitlines())
+
+
+def dire_instantane():
+    if LIVE:
+        print(f"  {alerte('!')} Session d'essai : tout disparaît au redémarrage.")
+        return
+    if instantanes_actifs():
+        print(f"  {accent('✓')} Un instantané du système sera créé avant.")
+    else:
+        print(f"  {alerte('!')} Pas d'instantané ici : aucun retour arrière possible.")
+
+
+# ── Unités et groupes ────────────────────────────────────────────────────────
+def utilisateur():
+    nom = os.environ.get("SUDO_USER") or ""
+    if not nom and os.environ.get("PKEXEC_UID"):
+        nom = pwd.getpwuid(int(os.environ["PKEXEC_UID"])).pw_name
+    return nom if nom != "root" else ""
+
+
+def a_des_sous_ids(nom):
+    try:
+        return any(l.startswith(nom + ":") for l in Path("/etc/subuid").read_text().splitlines())
+    except FileNotFoundError:
+        return False
+
+
+def appliquer(tous, etat):
+    """Active ce que les composants demandent, coupe ce que plus aucun ne demande.
+    On ne coupe que ce que Mercure avait lui-même activé."""
+    veut = tous_les(tous, etat, "unites")
+    for u in veut:
+        if u not in etat["unites"] and lance("systemctl", "is-enabled", "-q", u).returncode:
+            if lance("systemctl", "enable", "--now", "-q", u).returncode == 0:
+                etat["unites"].append(u)
+            else:
+                print(f"  {alerte('!')} {u} n'a pas démarré. Vois : systemctl status {u}")
+    for u in [u for u in etat["unites"] if u not in veut]:
+        lance("systemctl", "disable", "--now", "-q", u, capture_output=True)
+        etat["unites"].remove(u)
+
+    veut, qui, nouveau = tous_les(tous, etat, "groupes"), utilisateur(), False
+    for g in veut if qui else ():
+        membres = lance("getent", "group", g, capture_output=True).stdout.strip().split(":")[-1].split(",")
+        if qui not in membres and lance("gpasswd", "-a", qui, g, capture_output=True).returncode == 0:
+            etat["groupes"].append([g, qui])
+            nouveau = True
+    for g, u in [x for x in etat["groupes"] if x[0] not in veut]:
+        lance("gpasswd", "-d", u, g, capture_output=True)
+        etat["groupes"].remove([g, u])
+
+    if qui and "sous-ids" in tous_les(tous, etat, "options") and not a_des_sous_ids(qui):
+        debut = 100000 + max(pwd.getpwnam(qui).pw_uid - 1000, 0) * 65536
+        plage = f"{debut}-{debut + 65535}"
+        lance("usermod", "--add-subuids", plage, "--add-subgids", plage, qui)
+    return nouveau
+
+
+# ── Commandes ────────────────────────────────────────────────────────────────
+def cmd_liste(a):
+    tous, etat = packs(), lire_etat()
+    if a.json:
+        print(json.dumps([{"id": n, "nom": p["nom"], "description": p["description"], "glyphe": p.get("glyphe", "\U000f03d6"),
+                           "composants": [{"id": i, "nom": k["nom"], "description": k.get("description", ""),
+                                           "recommande": k.get("recommande", False), "paquets": paquets_de(k),
+                                           "installe": i in etat["packs"].get(n, [])}
+                                          for i, k in p["composants"].items()]}
+                          for n, p in tous.items()], ensure_ascii=False))
+        return
+    print()
+    for n, p in tous.items():
+        fait, total = len(etat["packs"].get(n, [])), len(p["composants"])
+        colonnes(accent("●") if fait else doux("○"), n, f"{p['nom']}. {p['description']}", 10)
+        print(" " * 16 + doux(f"{fait} composant{'s' * (fait > 1)} sur {total}" if fait else f"{total} composants"))
+    print(f"\n  {doux('Détail :')} mercure infos dev    {doux('Installer :')} mercure installer dev\n")
+
+
+def cmd_infos(a):
+    tous, etat = packs(), lire_etat()
+    p, mis = pack(tous, a.pack), etat["packs"].get(a.pack, [])
+    print(f"\n  {fort(p['nom'])}\n  {doux(p['description'])}\n")
+    for i, k in p["composants"].items():
+        colonnes(accent("●") if i in mis else doux("○"), i, k["nom"] + (doux("  recommandé") if k.get("recommande") else ""))
+        for ligne in textwrap.wrap(" ".join(paquets_de(k)), max(30, largeur() - 20)):
+            print(" " * 20 + doux(ligne))
+    print(f"\n  {accent('●')} installé   {doux('○')} disponible\n")
+
+
+def choisir(p, mis):
+    """Liste numérotée. Entrée prend les composants recommandés."""
+    libres = [i for i in p["composants"] if i not in mis]
+    print(f"\n  {fort(p['nom'])}\n")
+    for n, i in enumerate(libres, 1):
+        k = p["composants"][i]
+        colonnes(accent(f"{n:>2}"), i, k["nom"] + (doux("  recommandé") if k.get("recommande") else ""))
+    rep = input("\n  Numéros séparés par des espaces, « tout », ou Entrée pour les recommandés : ").strip().lower()
+    if not rep:
+        return [i for i in libres if p["composants"][i].get("recommande")]
+    if rep == "tout":
+        return libres
+    try:
+        nums = [int(x) for x in rep.replace(",", " ").split()]
+    except ValueError:
+        nums = [0]
+    if any(not 1 <= n <= len(libres) for n in nums):
+        raise Erreur("Choix invalide. Rien n'a été installé.")
+    return [libres[n - 1] for n in nums]
+
+
+def cmd_installer(a):
+    tous, etat = packs(), lire_etat()
+    p, mis = pack(tous, a.pack), etat["packs"].get(a.pack, [])
+    inconnus = [i for i in a.composants if i not in p["composants"]]
+    if inconnus:
+        raise Erreur(f"Composant inconnu : {', '.join(inconnus)}. Disponibles : {', '.join(p['composants'])}.")
+    if a.composants:
+        choix = a.composants
+    elif a.tout:
+        choix = list(p["composants"])
+    elif a.oui or not sys.stdin.isatty():
+        choix = [i for i, k in p["composants"].items() if k.get("recommande")]
+    else:
+        choix = choisir(p, mis)
+    choix = [i for i in dict.fromkeys(choix) if i not in mis]
+    if not choix:
+        dire("fini", message="Ces composants sont déjà là.")
+        print("  Rien à installer : ces composants sont déjà là.")
+        return
+
+    voulus = deplie([q for i in choix for q in paquets_de(p["composants"][i])])
+    absents = [q for q in voulus if not installe(q)]
+    dire("etape", etape="calcul")
+    print(doux("\n  Calcul de l'installation…"))
+    plan = prevoir(voulus)
+    print(f"\n  {fort('Composants')}   {', '.join(p['composants'][i]['nom'] for i in choix)}")
+    print(f"  {fort('Paquets')}      {len(plan)}, dont dépendances et mises à jour")
+    print(f"  {fort('À charger')}    {taille(sum(plan.values()))} au plus")
+    dire_instantane()
+    if not confirmer("  Installer ?", a.oui, **resume(plan)):
+        dire("annule")
+        print("  Annulé. Rien n'a changé.")
+        return
+    transaction(voulus, plan)
+
+    etat["packs"][a.pack] = [i for i in p["composants"] if i in mis + choix]
+    etat["paquets"] = sorted(set(etat["paquets"]) | set(absents))
+    ecrire_etat(etat)
+    session = appliquer(tous, etat)
+    ecrire_etat(etat)
+    print(f"\n  {accent('✓')} {p['nom']} : {', '.join(choix)} installé{'s' * (len(choix) > 1)}.")
+    for i in choix:
+        if note := p["composants"][i].get("note"):
+            print(textwrap.fill(note, largeur(), initial_indent=f"  {accent('›')} ", subsequent_indent="    "))
+    dire("fini", message=f"{p['nom']} : installation terminée.", session=session,
+         notes=[p["composants"][i]["note"] for i in choix if p["composants"][i].get("note")])
+    if session:
+        print(f"  {alerte('!')} Ferme puis rouvre ta session pour activer tes nouveaux droits.")
+
+
+def cmd_retirer(a):
+    tous, etat = packs(), lire_etat()
+    pack(tous, a.pack)
+    mis = etat["packs"].get(a.pack, [])
+    choix = a.composants or mis
+    if manque := [i for i in choix if i not in mis]:
+        raise Erreur(f"Pas installé : {', '.join(manque)}.")
+    if not choix:
+        raise Erreur(f"Le pack {a.pack} n'est pas installé.")
+
+    apres = json.loads(json.dumps(etat))
+    apres["packs"][a.pack] = [i for i in mis if i not in choix]
+    if not apres["packs"][a.pack]:
+        del apres["packs"][a.pack]
+    # À retirer : ce que Mercure a installé et qu'aucun composant restant ne veut.
+    garde = set(deplie(tous_les(tous, apres, "paquets")))
+    cible = [q for q in etat["paquets"] if q not in garde and installe(q)]
+
+    avant = set(sortie("pacman", "-Qdttq"))
+    explicites = set(sortie("pacman", "-Qeq")) & set(cible)
+    print(f"\n  {fort('Retirer')}   {', '.join(tous[a.pack]['composants'].get(i, {}).get('nom', i) for i in choix)}")
+    for ligne in textwrap.wrap(" ".join(cible) or "Aucun paquet : tout sert encore ailleurs.", max(30, largeur() - 12)):
+        print(" " * 12 + doux(ligne))
+    dire_instantane()
+    if not confirmer("  Retirer ces logiciels ? Tes fichiers personnels restent.", a.oui, paquets=cible):
+        dire("annule")
+        print("  Annulé. Rien n'a changé.")
+        return
+
+    if explicites:
+        lance("pacman", "-D", "-q", "--asdeps", *explicites, stdout=subprocess.DEVNULL)
+    # pacman dit lui-même ce qui ne sert plus à rien ; les orphelins d'avant ne nous regardent pas.
+    inutiles = [q for q in sortie("pacman", "-Qdttq") if q not in avant]
+    appliquer(tous, apres)   # avant le retrait : après, les services n'existent plus
+    if inutiles and pacman("-Rs", "--noconfirm", *inutiles):
+        lance("pacman", "-D", "-q", "--asexplicit", *explicites, stdout=subprocess.DEVNULL)
+        etat["unites"], etat["groupes"] = apres["unites"], apres["groupes"]
+        appliquer(tous, etat)
+        ecrire_etat(etat)
+        raise echec("Le pack reste installé.")
+    restes = [q for q in cible if installe(q)]
+    apres["paquets"] = [q for q in etat["paquets"] if q not in cible]
+    ecrire_etat(apres)
+    print(f"\n  {accent('✓')} {', '.join(choix)} retiré{'s' * (len(choix) > 1)}.")
+    dire("fini", message="Composants retirés." if len(choix) > 1 else "Composant retiré.",
+         notes=[f"Gardés, car d’autres logiciels en ont besoin : {' '.join(restes)}"] if restes else [])
+    if restes:
+        print(f"  {doux('Gardés, car d’autres logiciels en ont besoin :')} {' '.join(restes)}")
+
+
+def cmd_maj(a):
+    if LIVE:
+        raise Erreur("Session d'essai : les mises à jour se font sur un système installé.")
+    tous, etat = packs(), lire_etat()
+    # Les packs évoluent avec Mercure : on ajoute ce qui manque aux composants installés.
+    voulus = deplie(tous_les(tous, etat, "paquets")) if etat["packs"] else []
+    absents = [q for q in voulus if not installe(q)]
+    dire("etape", etape="calcul")
+    print(doux("\n  Recherche des mises à jour…"))
+    try:
+        plan = prevoir(absents)
+    except Erreur:   # un pack périmé ne doit pas bloquer les mises à jour du système
+        if not absents:
+            raise
+        plan = prevoir([])
+        print(f"  {alerte('!')} Laissés de côté, introuvables ou en conflit : {' '.join(absents)}")
+        absents = []
+    if not plan:
+        dire("fini", message="Le système est à jour.")
+        print(f"  {accent('✓')} Le système est à jour.\n")
+        return
+    print(f"\n  {fort(len(plan))} paquet{'s' * (len(plan) > 1)}, {taille(sum(plan.values()))} au plus")
+    for ligne in textwrap.wrap(" ".join(plan), max(30, largeur() - 4))[:8]:
+        print("  " + doux(ligne))
+    dire_instantane()
+    if not confirmer("  Mettre à jour ?", a.oui, **resume(plan)):
+        dire("annule")
+        print("  Annulé. Rien n'a changé.")
+        return
+    transaction(absents, plan)
+    etat["paquets"] = sorted(set(etat["paquets"]) | set(absents))
+    appliquer(tous, etat)
+    ecrire_etat(etat)
+    print(f"\n  {accent('✓')} Système à jour.")
+    noyau = not Path(f"/usr/lib/modules/{os.uname().release}").exists()
+    dire("fini", message="Le système est à jour.", redemarrer=noyau)
+    if noyau:
+        print(f"  {alerte('!')} Nouveau noyau : redémarre quand tu peux.")
+
+
+def cmd_restaurer(a):
+    """Remet le système dans l'état d'un instantané. Le travail est fait par mercure-demarrage."""
+    if LIVE:
+        raise Erreur("Session d'essai : il n'y a rien à restaurer.")
+    n = a.numero or (INSTANTANE and INSTANTANE[1])
+    if not n:
+        raise Erreur("Quel instantané ? Leur liste : sudo snapper list")
+    print(f"\n  Le système va revenir à l'instantané {fort(n)}. Tes fichiers personnels ne changent pas.")
+    if not confirmer("  Continuer ?", a.oui):
+        print("  Annulé. Rien n'a changé.")
+        return
+    r = lance("/usr/local/bin/mercure-demarrage", "restaurer", str(n), capture_output=True)
+    if r.returncode:
+        raise Erreur("Le retour en arrière a échoué, rien n'a changé.\n" + r.stderr.strip())
+    print(f"  {accent('✓')} C'est fait. Redémarre pour retrouver ce système.\n")
+
+
+class Analyseur(argparse.ArgumentParser):
+    def error(self, message):
+        raise Erreur(f"Commande incomplète ou inconnue. Voir : {self.prog} --aide")
+
+
+def main():
+    ap = Analyseur(prog="mercure", description="Tool packs et mises à jour de Mercure Linux.", add_help=False)
+    ap.add_argument("-h", "--aide", "--help", action="help", help="affiche cette aide")
+    ap._optionals.title = "options"
+    sp = ap.add_subparsers(dest="cmd", metavar="commande", title="commandes")
+
+    def ajoute(nom, f, aide, *alias, root=False, comp=False):
+        s = sp.add_parser(nom, help=aide, aliases=alias, description=aide, add_help=False)
+        s.add_argument("-h", "--aide", "--help", action="help", help="affiche cette aide")
+        s._positionals.title, s._optionals.title = "à préciser", "options"
+        s.set_defaults(f=f, root=root)
+        if comp:
+            s.add_argument("pack")
+            s.add_argument("composants", nargs="*")
+        if root:
+            s.add_argument("-o", "--oui", "-y", "--yes", action="store_true", help="ne pose aucune question")
+            s.add_argument("--json", action="store_true", help="dialogue avec Mercure Hub")
+        return s
+
+    ajoute("liste", cmd_liste, "affiche les packs", "list").add_argument("--json", action="store_true", help="réponse en JSON")
+    ajoute("infos", cmd_infos, "détaille un pack", "info").add_argument("pack")
+    ajoute("installer", cmd_installer, "installe un pack ou des composants", "install", root=True, comp=True) \
+        .add_argument("--tout", action="store_true", help="prend tous les composants")
+    ajoute("retirer", cmd_retirer, "retire un pack ou des composants", "remove", root=True, comp=True)
+    ajoute("maj", cmd_maj, "met à jour le système et les packs", "update", root=True)
+    ajoute("restaurer", cmd_restaurer, "revient à un instantané du système", root=True).add_argument("numero", nargs="?", type=int)
+    a = ap.parse_args(sys.argv[1:] or ["liste"])
+
+    if INSTANTANE and a.f in (cmd_installer, cmd_retirer, cmd_maj):
+        raise Erreur("Tu es dans un instantané : ces changements seraient perdus. Restaure-le d'abord : mercure restaurer")
+
+    if a.root and os.geteuid():
+        os.execvp("sudo", ["sudo", "--", os.path.abspath(sys.argv[0]), *sys.argv[1:]])
+    if a.root and a.json:
+        ouvrir_canal()
+    if a.root:
+        verrou = LOCK.open("w")
+        try:
+            fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Erreur("Une autre opération Mercure est en cours.")
+        a.verrou = verrou
+    a.f(a)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)   # garde l'ordre avec la sortie de pacman
+    try:
+        main()
+    except Annule:
+        dire("annule")
+    except Erreur as e:
+        message, _, detail = str(e).partition("\n")
+        dire("erreur", message=message, detail=detail.strip())
+        sys.exit(f"  {alerte('✗')} {e}")
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("\n  Interrompu.")

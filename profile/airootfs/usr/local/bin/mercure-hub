@@ -1,0 +1,4 @@
+#!/bin/sh
+# Ouvre Mercure Hub, ou ramène la fenêtre s'il tourne déjà.
+hub=/etc/xdg/quickshell/mercure/hub.qml
+qs -p "$hub" ipc call hub ouvrir >/dev/null 2>&1 || exec qs -p "$hub"

@@ -1,0 +1,27 @@
+# Calamares pour Mercure Linux. Construit par scripts/build-pkgs.sh, pas publié ailleurs.
+pkgname=mercure-calamares
+pkgver=3.4.3
+pkgrel=1
+pkgdesc="Installateur Calamares, réduit aux modules de Mercure"
+arch=(x86_64)
+url="https://codeberg.org/Calamares/calamares"
+license=(GPL-3.0-or-later)
+depends=(kpmcore qt6-svg qt6-declarative yaml-cpp kcoreaddons ki18n kwidgetsaddons kconfig polkit-qt6 libpwquality squashfs-tools rsync python hicolor-icon-theme
+         dosfstools btrfs-progs cryptsetup efibootmgr limine)
+makedepends=(extra-cmake-modules qt6-tools ninja)
+source=("$url/releases/download/v$pkgver/calamares-$pkgver.tar.gz")
+sha256sums=(144cbbf6bdcebfb21685950db4f0777218519df095f62f4aa392f28348110d18)
+_garde="welcome locale keyboard partition users summary finished mount unpackfs machineid fstab localecfg networkcfg hwclock shellprocess umount"
+build() {
+  cd "calamares-$pkgver"
+  local saute=() m
+  for m in src/modules/*/; do m=$(basename "$m"); [[ " $_garde " == *" $m "* ]] || saute+=("$m"); done
+  cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF -DINSTALL_CONFIG=OFF -DWITH_QML=OFF -DSKIP_MODULES="${saute[*]}"
+  cmake --build build
+}
+package() {
+  cd "calamares-$pkgver"
+  DESTDIR="$pkgdir" cmake --install build
+  rm -rf "$pkgdir"/usr/include "$pkgdir"/usr/lib/cmake "$pkgdir"/usr/share/applications
+}

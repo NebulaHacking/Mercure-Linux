@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Moniteur système
+GenericName=Moniteur système
+Comment=Processeur, mémoire, disques et réseau
+Keywords=btop;processus;cpu;ram;taches;
+Exec=kitty --class btop --title "Moniteur système" btop
+TryExec=btop
+Icon=utilities-system-monitor
+StartupWMClass=btop
+Categories=System;Monitor;

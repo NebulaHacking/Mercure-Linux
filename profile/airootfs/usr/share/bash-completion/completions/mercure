@@ -1,0 +1,10 @@
+_mercure() {
+    local cur=${COMP_WORDS[COMP_CWORD]} d=/usr/share/mercure/packs f
+    case $COMP_CWORD in
+        1) COMPREPLY=($(compgen -W "liste infos installer retirer maj" -- "$cur")) ;;
+        2) COMPREPLY=($(compgen -W "$(cd "$d" && printf '%s ' *.toml | sed 's/\.toml//g')" -- "$cur")) ;;
+        *) f=$d/${COMP_WORDS[2]}.toml
+           [[ -r $f ]] && COMPREPLY=($(compgen -W "$(sed -n 's/^\[composants\.\([a-z0-9-]*\)\]$/\1/p' "$f")" -- "$cur")) ;;
+    esac
+}
+complete -F _mercure mercure

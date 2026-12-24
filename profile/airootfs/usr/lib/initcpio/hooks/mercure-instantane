@@ -1,0 +1,11 @@
+#!/usr/bin/ash
+run_latehook() {
+    grep -q "mercure\.instantane=" /proc/cmdline || return 0
+    mkdir -p /mercure-bas /mercure-haut
+    mount --move /new_root /mercure-bas
+    mount -t tmpfs -o mode=0755 mercure /mercure-haut
+    mkdir -p /mercure-haut/dessus /mercure-haut/travail
+    mount -t overlay -o lowerdir=/mercure-bas,upperdir=/mercure-haut/dessus,workdir=/mercure-haut/travail mercure /new_root
+    # La racine est déjà montée : systemd ne doit pas lui appliquer les options Btrfs de fstab
+    sed -i '/^[^#][^ \t]*[ \t][ \t]*\/[ \t]/d' /new_root/etc/fstab
+}

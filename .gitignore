@@ -1,0 +1,10 @@
+build/
+downloads/
+iso/
+vm/
+.claude-flow/
+.swarm/
+.claude/
+*.iso
+*.vdi
+__pycache__/

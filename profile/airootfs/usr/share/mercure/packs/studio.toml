@@ -1,0 +1,47 @@
+nom = "Gaming et création"
+description = "Jeux, 3D, image, vidéo et son."
+ordre = 4
+glyphe = "\U000f02b4"
+
+[composants.jeux]
+nom = "Jeux : Steam, Lutris, GameMode, MangoHud"
+recommande = true
+paquets = ["steam", "lutris", "gamemode", "lib32-gamemode", "mangohud", "lib32-mangohud", "gamescope", "umu-launcher"]
+note = "Pour les jeux Windows, active Proton dans Steam : Paramètres, puis Compatibilité."
+
+[composants.jeux.selon_carte]
+nvidia = ["lib32-nvidia-utils"]
+nouveau = ["lib32-vulkan-nouveau"]
+amd = ["lib32-vulkan-radeon"]
+intel = ["lib32-vulkan-intel"]
+autre = ["lib32-vulkan-swrast"]
+
+[composants.minecraft]
+nom = "Minecraft : Prism Launcher"
+paquets = ["prismlauncher"]
+
+[composants.image]
+nom = "Image : Krita, GIMP, Inkscape"
+recommande = true
+paquets = ["krita", "gimp", "inkscape"]
+
+[composants.photo]
+nom = "Photo : darktable"
+paquets = ["darktable"]
+
+[composants.video]
+nom = "Vidéo : Kdenlive, OBS Studio, HandBrake"
+recommande = true
+paquets = ["kdenlive", "obs-studio", "handbrake"]
+
+[composants.son]
+nom = "Son : Audacity, Ardour, LMMS, EasyEffects"
+paquets = ["audacity", "ardour", "lmms", "easyeffects", "qpwgraph"]
+
+[composants.trois-d]
+nom = "3D : Blender"
+paquets = ["blender"]
+
+[composants.jeu-video]
+nom = "Créer des jeux : Godot"
+paquets = ["godot"]

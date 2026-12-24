@@ -1,0 +1,19 @@
+{
+  "logo": {
+    "type": "file", "source": "/usr/share/mercure/logo.txt",
+    "color": { "1": "38;2;169;200;192" }, "padding": { "top": 1, "left": 2, "right": 4 }
+  },
+  "display": { "separator": "  ", "color": { "keys": "38;2;169;200;192", "title": "38;2;169;200;192" } },
+  "modules": [
+    "break", "title", "break",
+    { "type": "os", "key": "système" },
+    { "type": "kernel", "key": "noyau  " },
+    { "type": "wm", "key": "bureau " },
+    { "type": "packages", "key": "paquets" },
+    { "type": "cpu", "key": "cpu    " },
+    { "type": "gpu", "key": "gpu    " },
+    { "type": "memory", "key": "mémoire" },
+    { "type": "uptime", "key": "allumé " },
+    "break"
+  ]
+}

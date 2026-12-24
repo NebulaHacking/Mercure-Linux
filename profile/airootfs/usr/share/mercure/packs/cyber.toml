@@ -1,0 +1,42 @@
+nom = "Cybersécurité"
+description = "Audit réseau et web, rétro-ingénierie, forensic, défense. À utiliser sur tes systèmes ou avec un accord écrit."
+ordre = 2
+glyphe = "\U000f099d"
+
+[composants.reseau]
+nom = "Réseau : Nmap, Wireshark, mitmproxy, bettercap"
+recommande = true
+paquets = ["nmap", "wireshark-qt", "tcpdump", "mitmproxy", "bettercap", "arp-scan", "masscan", "socat", "openbsd-netcat", "whois", "bind", "traceroute"]
+groupes = ["wireshark"]
+
+[composants.web]
+nom = "Web : ZAP, sqlmap, Nikto, Gobuster, WPScan"
+recommande = true
+paquets = ["zaproxy", "sqlmap", "nikto", "gobuster", "wpscan"]
+
+[composants.motsdepasse]
+nom = "Mots de passe : Hashcat, John, Hydra"
+recommande = true
+paquets = ["hashcat", "hashcat-utils", "john", "hydra"]
+
+[composants.retro]
+nom = "Rétro-ingénierie : Ghidra, Cutter, radare2, GDB"
+paquets = ["ghidra", "rz-cutter", "radare2", "gdb", "pwndbg", "strace", "ltrace", "binwalk"]
+
+[composants.forensic]
+nom = "Forensic : Sleuth Kit, Volatility, TestDisk, YARA"
+paquets = ["sleuthkit", "volatility3", "testdisk", "foremost", "yara", "perl-image-exiftool"]
+
+[composants.wifi]
+nom = "Wi-Fi : Aircrack-ng, Kismet, hcxtools"
+paquets = ["aircrack-ng", "kismet", "hcxtools", "hcxdumptool", "reaver"]
+note = "Il faut une carte Wi-Fi qui accepte le mode moniteur."
+
+[composants.exploitation]
+nom = "Exploitation : Metasploit, Exploit-DB, Impacket"
+paquets = ["metasploit", "exploitdb", "impacket"]
+
+[composants.defense]
+nom = "Défense : Lynis, ClamAV, rkhunter"
+paquets = ["lynis", "clamav", "rkhunter"]
+note = "Avant la première analyse : sudo freshclam. Bilan du système : sudo lynis audit system"

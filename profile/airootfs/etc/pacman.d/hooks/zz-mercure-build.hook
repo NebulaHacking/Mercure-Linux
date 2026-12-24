@@ -1,0 +1,10 @@
+# remove from airootfs!
+[Trigger]
+Operation = Install
+Type = Package
+Target = filesystem
+
+[Action]
+Description = Langues et identité de Mercure...
+When = PostTransaction
+Exec = /bin/sh -c "locale-gen && rm -f /etc/os-release && cp /usr/share/mercure/os-release /etc/os-release && rm -f /boot/*linux-lts*"

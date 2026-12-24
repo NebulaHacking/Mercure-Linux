@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Installer Mercure
+Comment=Installer Mercure Linux sur cet ordinateur
+Exec=mercure-installer
+Icon=/usr/share/mercure/installer.svg
+Categories=System;
+Keywords=installation;disque;dual boot;
+StartupWMClass=calamares

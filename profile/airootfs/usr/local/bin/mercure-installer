@@ -1,0 +1,15 @@
+#!/bin/sh
+# Ouvre l'installateur (Calamares) dans la session live.
+dire() { notify-send -a "Mercure" -i /usr/share/mercure/mercure.svg "$1" "$2"; }
+[ -d /run/archiso ] || exit 1
+if [ ! -d /sys/firmware/efi ]; then
+    dire "Installation impossible" "Cet ordinateur a démarré en mode BIOS. Choisis l'entrée UEFI de la clé dans le menu de démarrage de la carte mère."
+    exit 1
+fi
+pgrep -x calamares >/dev/null && exit 0
+# Le clavier choisi dans l'installateur s'applique tout de suite, pour taper le bon mot de passe.
+f=/etc/X11/xorg.conf.d/00-keyboard.conf
+( a=$(stat -c %Y $f 2>/dev/null); while sleep 1; do b=$(stat -c %Y $f 2>/dev/null); [ "$a" = "$b" ] || { a=$b; hyprctl reload >/dev/null; }; done ) & veille=$!
+trap 'kill $veille' EXIT
+sudo env WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" XDG_RUNTIME_DIR=/run QT_QPA_PLATFORM=wayland QT_STYLE_OVERRIDE=Fusion \
+    QT_QPA_PLATFORMTHEME= LIBGL_ALWAYS_SOFTWARE="$LIBGL_ALWAYS_SOFTWARE" LANG="$LANG" calamares >/tmp/mercure-installer.log 2>&1

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Écran de connexion, lancé par greetd. Le compte « greeter » n'a pas de dossier personnel.
+export HOME="$XDG_RUNTIME_DIR" XDG_CURRENT_DESKTOP=Hyprland
+exec start-hyprland -- --config /usr/share/mercure/hypr/greeter.lua >"$XDG_RUNTIME_DIR/greeter.log" 2>&1

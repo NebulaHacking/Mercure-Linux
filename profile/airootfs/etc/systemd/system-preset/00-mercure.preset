@@ -1,0 +1,2 @@
+# NetworkManager gère seul le réseau
+disable systemd-networkd*

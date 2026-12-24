@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+GenericName=Terminal
+Comment=Ligne de commande
+Keywords=kitty;console;shell;commande;
+Exec=kitty
+TryExec=kitty
+Icon=utilities-terminal
+StartupWMClass=kitty
+Categories=System;TerminalEmulator;

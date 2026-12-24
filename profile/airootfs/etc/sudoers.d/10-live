@@ -1,0 +1,2 @@
+# Session live uniquement : l'installateur ne doit PAS copier ce fichier.
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL

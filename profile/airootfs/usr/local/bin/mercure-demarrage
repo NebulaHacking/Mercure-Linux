@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""mercure-demarrage : le menu de démarrage (Limine) de Mercure.
+
+  menu            réécrit le menu : Mercure, Windows, instantanés, noyau de secours
+  installer       pose Limine sur la partition EFI, puis écrit le menu
+  restaurer [N]   remet le système dans l'état de l'instantané N
+
+/boot (FAT32) garde chaque noyau avec son initramfs dans noyaux/<version>, tant qu'un
+instantané affiché en a besoin : un ancien système démarre donc avec son propre noyau.
+"""
+import os, re, shutil, subprocess, sys, tempfile
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+BOOT, EFI, INSTANTANES = Path("/boot"), Path("/efi"), Path("/.snapshots")
+NOYAUX, FOND = BOOT / "noyaux", BOOT / "mercure/fond.jpg"
+LIMINE = Path("/usr/share/limine/BOOTX64.EFI")
+TYPE_EFI = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+MAX = 8                      # instantanés proposés dans le menu
+RESERVE = 200 * 1024 ** 2    # place toujours laissée libre sur /boot
+MOIS = "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()
+
+
+class Erreur(Exception):
+    pass
+
+
+def sortie(*cmd, ok=True):
+    r = subprocess.run(cmd, capture_output=True, text=True, env=os.environ | {"LC_ALL": "C"})
+    if ok and r.returncode:
+        raise Erreur(f"{cmd[0]} : {(r.stderr or r.stdout).strip()}")
+    return r.stdout.strip()
+
+
+def instantane_demarre():
+    m = re.search(r"\bmercure\.instantane=(\d+)", Path("/proc/cmdline").read_text())
+    return int(m[1]) if m else None
+
+
+def ecrire(chemin, texte):
+    """Remplace un fichier d'un coup : une coupure de courant ne laisse pas de menu à moitié écrit."""
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    tmp = chemin.with_name(chemin.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(texte); f.flush(); os.fsync(f.fileno())
+    tmp.replace(chemin)
+
+
+def copier(source, cible):
+    tmp = cible.with_name(cible.name + ".tmp")
+    shutil.copyfile(source, tmp)
+    with tmp.open("rb") as f:
+        os.fsync(f.fileno())
+    tmp.replace(cible)
+
+
+def pareil(a, b):
+    return b.exists() and a.stat().st_size == b.stat().st_size and a.read_bytes() == b.read_bytes()
+
+
+# ── Disques ──────────────────────────────────────────────────────────────────
+def partuuid(point):
+    dev = sortie("findmnt", "-no", "SOURCE", "-M", str(point))
+    return sortie("blkid", "-s", "PARTUUID", "-o", "value", dev)
+
+
+def racine_noyau():
+    """Paramètres du noyau pour trouver la racine, chiffrée ou non."""
+    dev = sortie("findmnt", "-no", "SOURCE", "-M", "/").split("[")[0]
+    parents = [l.split() for l in sortie("lsblk", "-nspo", "NAME,TYPE", "--raw", dev).splitlines()]
+    if parents and parents[0][1] == "crypt":
+        uuid = sortie("cryptsetup", "luksUUID", parents[1][0])
+        nom = Path(parents[0][0]).name
+        return f"cryptdevice=UUID={uuid}:{nom}:allow-discards root=/dev/mapper/{nom}"
+    return f"root=UUID={sortie('blkid', '-s', 'UUID', '-o', 'value', dev)}"
+
+
+def windows():
+    """Chaque Windows installé, trouvé par son chargeur sur une partition EFI."""
+    trouve, entrees = [], sortie("efibootmgr", "-v", ok=False).splitlines()
+    for ligne in sortie("lsblk", "-nrpo", "NAME,PARTTYPE,PARTUUID", ok=False).splitlines():
+        champs = ligne.split(" ")
+        if len(champs) < 3 or champs[1].lower() != TYPE_EFI:
+            continue
+        dev, uuid = champs[0], champs[2]
+        with tempfile.TemporaryDirectory() as d:
+            if subprocess.run(["mount", "-o", "ro", "-t", "vfat", dev, d], capture_output=True).returncode:
+                continue
+            try:
+                la = Path(d, "EFI/Microsoft/Boot/bootmgfw.efi").exists()
+            finally:
+                subprocess.run(["umount", d])
+        if not la:
+            continue
+        nom = None
+        for e in entrees:
+            m = re.match(r"Boot[0-9A-Fa-f]{4}\*? ([^\t]+)\t(.*)", e)
+            if m and uuid.lower() in m[2].lower() and "bootmgfw.efi" in m[2].lower():
+                nom = m[1].strip()
+                break
+        trouve.append((nom, uuid))
+    return trouve
+
+
+# ── Noyaux et instantanés ────────────────────────────────────────────────────
+def noyaux(systeme):
+    """{"linux-zen": "7.3.10-zen1-1-zen", …} pour un système donné."""
+    r = {}
+    for p in sorted(Path(systeme, "usr/lib/modules").glob("*/pkgbase")):
+        if (p.parent / "vmlinuz").exists():
+            r[p.read_text().strip()] = p.parent.name
+    return r
+
+
+def ranger_noyaux(systeme="/"):
+    """Copie dans noyaux/<version> les noyaux dont l'initramfs vient d'être construit."""
+    for paquet, version in noyaux(systeme).items():
+        vm, ini = BOOT / f"vmlinuz-{paquet}", BOOT / f"initramfs-{paquet}.img"
+        # /boot peut contenir un noyau d'une autre version, juste après un retour en arrière
+        if not (vm.exists() and ini.exists() and pareil(Path(systeme, f"usr/lib/modules/{version}/vmlinuz"), vm)):
+            continue
+        d = NOYAUX / version
+        d.mkdir(parents=True, exist_ok=True)
+        if not pareil(ini, d / "initramfs.img"):
+            place(ini.stat().st_size + vm.stat().st_size, sauf={version})
+            copier(ini, d / "initramfs.img")
+        if not pareil(vm, d / "vmlinuz"):
+            copier(vm, d / "vmlinuz")
+
+
+def pret(version):
+    return all((NOYAUX / version / f).exists() for f in ("vmlinuz", "initramfs.img"))
+
+
+def place(besoin, sauf):
+    """Fait de la place sur /boot en oubliant les plus vieux noyaux."""
+    garde = sauf | set(noyaux("/").values())
+    for d in sorted(NOYAUX.iterdir(), key=lambda p: p.stat().st_mtime):
+        if shutil.disk_usage(BOOT).free > besoin + RESERVE:
+            return
+        if d.name not in garde:
+            shutil.rmtree(d)
+    if shutil.disk_usage(BOOT).free < besoin:
+        raise Erreur("/boot est plein : le nouveau noyau n'a pas pu être rangé.")
+
+
+def instantanes():
+    """Du plus récent au plus ancien : (numéro, date, description, version du noyau)."""
+    r = []
+    dossiers = sorted((d for d in INSTANTANES.iterdir() if d.name.isdigit()), key=lambda d: -int(d.name)) if INSTANTANES.is_dir() else []
+    for d in dossiers:
+        try:
+            x = ET.parse(d / "info.xml").getroot()
+            quand = datetime.strptime(x.findtext("date"), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone()
+        except (OSError, ET.ParseError, TypeError, ValueError):
+            continue
+        # « post » est l'état d'après l'opération : c'est celui d'avant qui sert au retour
+        if x.findtext("type") == "post":
+            continue
+        version = noyaux(d / "snapshot").get("linux-zen")
+        if version and pret(version):
+            quoi = " ".join((x.findtext("description") or "").split())
+            r.append((int(d.name), quand, ("avant " if x.findtext("type") == "pre" else "") + (quoi or "instantané"), version))
+        if len(r) == MAX:
+            break
+    return r
+
+
+def date(q):
+    return f"{q.day} {MOIS[q.month - 1]}, {q:%H:%M}"
+
+
+# ── Menu ─────────────────────────────────────────────────────────────────────
+def menu(systeme="/"):
+    # Sans partition EFI montée, c'est l'ISO en construction ou la session live : rien à faire.
+    if not (os.path.ismount(EFI) and os.path.ismount(BOOT)):
+        return
+    ranger_noyaux(systeme)
+    ici, racine, vol = noyaux(systeme), racine_noyau(), f"guid({partuuid(BOOT)})"
+    fond = Path("/usr/share/mercure/wallpapers/brume-floue.jpg")
+    if fond.exists() and not pareil(fond, FOND):
+        FOND.parent.mkdir(exist_ok=True)
+        copier(fond, FOND)
+    snaps, wins = instantanes(), windows()
+
+    def linux(titre, version, sous_volume, commentaire="", plus=""):
+        return "\n".join(filter(None, [
+            titre, f"    comment: {commentaire}" if commentaire else "", "    protocol: linux",
+            f"    path: {vol}:/noyaux/{version}/vmlinuz", f"    module_path: {vol}:/noyaux/{version}/initramfs.img",
+            f"    cmdline: {racine} rootflags=subvol={sous_volume} rw quiet loglevel=3{plus}"])) + "\n"
+
+    t = [f"""# Écrit par mercure-demarrage : toute modification sera remplacée.
+timeout: {5 if wins else 3}
+editor_enabled: no
+interface_branding: Mercure Linux
+interface_branding_colour: A9C8C0
+interface_help_hidden: yes
+wallpaper: {vol}:/mercure/fond.jpg
+wallpaper_style: stretched
+backdrop: 101617
+term_background: 90101617
+term_foreground: E8EDEB
+term_palette: 101617;E0A08C;A9C8C0;D8CFA8;8FA9B8;B8A9C8;A9C8C0;E8EDEB
+term_palette_bright: 5A6664;E0A08C;C4DDD6;E6DDB8;A9C2D0;CDBFDC;C4DDD6;FFFFFF
+"""]
+    if not (ici.get("linux-zen") and pret(ici["linux-zen"])):
+        raise Erreur("le noyau actuel manque dans /boot : le menu n'a pas été changé.")
+    t.append(linux("/Mercure Linux", ici["linux-zen"], "/@"))
+    for i, (nom, uuid) in enumerate(wins):
+        titre = "/Windows" + (f" ({i + 1})" if i else "")
+        # Par l'entrée du firmware quand elle existe : BitLocker voit alors un démarrage normal.
+        t.append(f"{titre}\n    protocol: efi_boot_entry\n    entry: {nom}\n" if nom else
+                 f"{titre}\n    protocol: efi\n    path: guid({uuid}):/EFI/Microsoft/Boot/bootmgfw.efi\n")
+    if snaps:
+        t.append("/Revenir en arrière\n    comment: Démarre un état précédent du système. Tes fichiers personnels ne changent pas.\n")
+        t += [linux(f"//{date(q)} - {quoi[:46]}", v, f"/@snapshots/{n}/snapshot", plus=f" mercure.instantane={n}") for n, q, quoi, v in snaps]
+    if ici.get("linux-lts") and pret(ici["linux-lts"]):
+        t.append(linux("/Mercure Linux (noyau de secours)", ici["linux-lts"], "/@", "Un noyau plus ancien et plus stable, si l'autre ne démarre pas."))
+
+    texte = "\n".join(t)
+    ecrire(EFI / "EFI/mercure/limine.conf", texte)
+    if (EFI / "EFI/BOOT/mercure").exists():
+        ecrire(EFI / "EFI/BOOT/limine.conf", texte)
+    # Les noyaux que plus rien n'utilise
+    utiles = set(ici.values()) | {v for *_, v in snaps}
+    for d in NOYAUX.iterdir():
+        if d.name not in utiles:
+            shutil.rmtree(d)
+    if LIMINE.exists() and (EFI / "EFI/mercure/limine.efi").exists():
+        poser_limine()
+
+
+def poser_limine():
+    cibles = [EFI / "EFI/mercure/limine.efi"]
+    # Chemin de secours, pour les cartes mères qui oublient leurs entrées. Jamais à la place d'un autre système.
+    secours, marque = EFI / "EFI/BOOT/BOOTX64.EFI", EFI / "EFI/BOOT/mercure"
+    if marque.exists() or not secours.exists():
+        cibles.append(secours)
+    for c in cibles:
+        c.parent.mkdir(parents=True, exist_ok=True)
+        if not pareil(LIMINE, c):
+            copier(LIMINE, c)
+    if secours in cibles and not marque.exists():
+        marque.write_text("Ce chargeur appartient à Mercure Linux.\n")
+
+
+def installer():
+    if not Path("/sys/firmware/efi").exists():
+        raise Erreur("cet ordinateur n'a pas démarré en mode UEFI.")
+    poser_limine()
+    menu()
+    dev = sortie("findmnt", "-no", "SOURCE", "-M", str(EFI))
+    disque = sortie("lsblk", "-ndpo", "PKNAME", dev)
+    numero = Path(f"/sys/class/block/{Path(dev).name}/partition").read_text().strip()
+    for l in sortie("efibootmgr", ok=False).splitlines():
+        m = re.match(r"Boot([0-9A-Fa-f]{4})\*? Mercure Linux(\t|$)", l)
+        if m:
+            sortie("efibootmgr", "-q", "-b", m[1], "-B", ok=False)
+    sortie("efibootmgr", "-q", "-c", "-d", disque, "-p", numero, "-L", "Mercure Linux", "-l", r"\EFI\mercure\limine.efi")
+
+
+# ── Retour en arrière ────────────────────────────────────────────────────────
+@contextmanager
+def disque_entier():
+    """Le système de fichiers Btrfs complet, avec tous ses sous-volumes."""
+    dev = sortie("findmnt", "-no", "SOURCE", "-M", str(INSTANTANES)).split("[")[0]
+    with tempfile.TemporaryDirectory(dir="/run") as d:
+        sortie("mount", "-o", "subvolid=5", dev, d)
+        try:
+            yield Path(d)
+        finally:
+            subprocess.run(["umount", d])
+
+
+def restaurer(n):
+    if not (INSTANTANES / str(n) / "snapshot").is_dir():
+        raise Erreur(f"l'instantané {n} n'existe pas.")
+    version = noyaux(INSTANTANES / str(n) / "snapshot").get("linux-zen")
+    if not (version and pret(version)):
+        raise Erreur(f"le noyau de l'instantané {n} n'est plus sur le disque.")
+    with disque_entier() as d:
+        neuf, avant = d / "@nouveau", d / "@avant-retour"
+        for vieux in (neuf, avant):
+            if vieux.exists():
+                sortie("btrfs", "subvolume", "delete", "-R", str(vieux))
+        sortie("btrfs", "subvolume", "snapshot", str(d / "@snapshots" / str(n) / "snapshot"), str(neuf))
+        (d / "@").rename(avant)
+        try:
+            neuf.rename(d / "@")
+            for paquet, v in noyaux(d / "@").items():
+                if pret(v):
+                    copier(NOYAUX / v / "vmlinuz", BOOT / f"vmlinuz-{paquet}")
+                    copier(NOYAUX / v / "initramfs.img", BOOT / f"initramfs-{paquet}.img")
+            menu(d / "@")
+        except BaseException:   # tout ou rien : l'ancien système reprend sa place
+            if (d / "@").exists():
+                (d / "@").rename(neuf)
+            avant.rename(d / "@")
+            raise
+
+
+def main():
+    if os.geteuid():
+        raise Erreur("à lancer avec sudo.")
+    match sys.argv[1:]:
+        case ["menu"]:
+            if instantane_demarre() is None:
+                menu()
+        case ["installer"]:
+            installer()
+        case ["restaurer", n] if n.isdigit():
+            restaurer(int(n))
+        case _:
+            sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Erreur as e:
+        sys.exit(f"mercure-demarrage : {e}")

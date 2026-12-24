@@ -1,0 +1,12 @@
+# Après snap-pac et mkinitcpio : le menu connaît le nouveau noyau et le dernier instantané.
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = *
+
+[Action]
+Description = Mise à jour du menu de démarrage...
+When = PostTransaction
+Exec = /usr/local/bin/mercure-demarrage menu

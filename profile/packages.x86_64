@@ -1,0 +1,86 @@
+# Base et démarrage
+base
+linux-zen
+linux-lts
+linux-firmware
+amd-ucode
+intel-ucode
+mkinitcpio
+mkinitcpio-archiso
+cryptsetup
+limine
+efibootmgr
+zram-generator
+# Installateur, construit par scripts/build-pkgs.sh
+mercure-calamares
+syslinux
+btrfs-progs
+dosfstools
+e2fsprogs
+ntfs-3g
+ntfsprogs
+sudo
+nano
+less
+man-db
+
+# Réseau, Bluetooth, pare-feu
+networkmanager
+wireless-regdb
+bluez
+bluez-utils
+nftables
+
+# Graphismes et session
+mesa
+vulkan-radeon
+vulkan-intel
+vulkan-nouveau
+hyprland
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+uwsm
+greetd
+quickshell
+qt6-wayland
+qt5-wayland
+xdg-user-dirs
+
+# Son
+pipewire
+pipewire-alsa
+pipewire-pulse
+wireplumber
+sof-firmware
+rtkit
+alsa-ucm-conf
+
+# Applications
+kitty
+nautilus
+firefox
+firefox-i18n-fr
+btop
+fastfetch
+libnotify
+grim
+slurp
+wl-clipboard
+brightnessctl
+playerctl
+
+# Apparence
+inter-font
+ttf-jetbrains-mono-nerd
+noto-fonts
+noto-fonts-emoji
+papirus-icon-theme
+adwaita-cursors
+
+# Machines virtuelles
+virtualbox-guest-utils
+
+# Tool packs et instantanés
+python
+snapper
+snap-pac

@@ -1,0 +1,59 @@
+nom = "Développement"
+description = "Éditeurs, langages, conteneurs et bases de données."
+ordre = 1
+glyphe = "\U000f0174"
+
+[composants.base]
+nom = "Outils de base : Git, compilation, recherche"
+recommande = true
+paquets = ["base-devel", "git", "git-lfs", "github-cli", "lazygit", "neovim", "ripgrep", "fd", "jq", "tmux"]
+
+[composants.editeur]
+nom = "Éditeurs graphiques : Code (VS Code libre) et Zed"
+recommande = true
+paquets = ["code", "zed"]
+note = "Code utilise le catalogue d'extensions Open VSX, pas celui de Microsoft."
+
+[composants.web]
+nom = "Web : Node.js, npm, pnpm, Deno, Bun"
+recommande = true
+paquets = ["nodejs", "npm", "pnpm", "deno", "bun"]
+
+[composants.python]
+nom = "Python : uv, Ruff, IPython"
+recommande = true
+paquets = ["python", "python-pip", "uv", "ruff", "ipython"]
+note = "Pour un projet Python, utilise uv plutôt que pip sur le système."
+
+[composants.conteneurs]
+nom = "Conteneurs : Podman, compatible avec les commandes docker"
+recommande = true
+paquets = ["podman", "podman-docker", "podman-compose", "buildah"]
+options = ["sous-ids"]   # plage d'identifiants pour les conteneurs sans root
+note = "Podman tourne sans droits d'administrateur et sans service permanent."
+
+[composants.bases]
+nom = "Bases de données : PostgreSQL, Valkey, SQLite, DBeaver"
+paquets = ["postgresql", "valkey", "sqlite", "dbeaver"]
+note = "Les serveurs restent éteints. Première utilisation de PostgreSQL : sudo -iu postgres initdb -D /var/lib/postgres/data, puis sudo systemctl start postgresql."
+
+[composants.rust]
+nom = "Rust"
+paquets = ["rustup"]
+note = "Pour finir : rustup default stable"
+
+[composants.java]
+nom = "Java : OpenJDK, Maven, Gradle"
+paquets = ["jdk-openjdk", "maven", "gradle"]
+
+[composants.go]
+nom = "Go"
+paquets = ["go", "gopls"]
+
+[composants.cpp]
+nom = "C et C++ : Clang, CMake, Ninja, débogueurs"
+paquets = ["clang", "cmake", "ninja", "gdb", "lldb"]
+
+[composants.android]
+nom = "Android : adb, fastboot, écran du téléphone sur le PC"
+paquets = ["android-tools", "scrcpy"]

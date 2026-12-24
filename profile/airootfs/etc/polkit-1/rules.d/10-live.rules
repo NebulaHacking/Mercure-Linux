@@ -1,0 +1,4 @@
+// Session d'essai seulement : le compte n'a pas de mot de passe. L'installateur ne doit pas copier ce fichier.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.mercure.packs" && subject.user == "mercure" && subject.active) return polkit.Result.YES;
+});

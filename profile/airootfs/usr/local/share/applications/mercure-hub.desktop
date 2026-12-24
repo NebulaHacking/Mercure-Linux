@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mercure Hub
+Comment=Installer des tool packs et mettre le système à jour
+Exec=mercure-hub
+Icon=/usr/share/mercure/hub.svg
+Categories=System;
+Keywords=pack;logiciels;applications;installer;mise à jour;maj;
+StartupWMClass=mercure-hub

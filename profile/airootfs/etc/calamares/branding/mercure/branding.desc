@@ -1,0 +1,33 @@
+---
+componentName: mercure
+welcomeStyleCalamares: false
+welcomeExpandingLogo: false
+windowExpanding: normal
+windowSize: 1080px,720px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+strings:
+    productName: "Mercure Linux"
+    shortProductName: "Mercure"
+    version: ""
+    shortVersion: ""
+    versionedName: "Mercure Linux"
+    shortVersionedName: "Mercure"
+    bootloaderEntryName: "Mercure Linux"
+    productUrl: ""
+    supportUrl: ""
+    knownIssuesUrl: ""
+    releaseNotesUrl: ""
+images:
+    productIcon: "logo.png"
+    productLogo: "logo.png"
+    productWelcome: "bienvenue.png"
+style:
+    SidebarBackground: "#141b1c"
+    SidebarText: "#a3b0ac"
+    SidebarTextCurrent: "#101617"
+    SidebarBackgroundCurrent: "#a9c8c0"
+slideshow: [ "travail.png" ]
+slideshowAPI: 1
+uploadServer: { type: "none", url: "", sizeLimit: 0 }

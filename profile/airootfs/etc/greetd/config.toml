@@ -1,0 +1,11 @@
+[terminal]
+vt = 1
+
+# Ouverture automatique : session live uniquement.
+[initial_session]
+command = "uwsm start -e -D Hyprland hyprland.desktop"
+user = "mercure"
+
+[default_session]
+command = "mercure-greeter"
+user = "greeter"
