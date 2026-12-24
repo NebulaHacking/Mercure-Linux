@@ -8,7 +8,7 @@ arch=(any)
 url="https://github.com/NebulaHacking/Mercure-Linux"
 license=(custom)
 # Un logiciel ajouté ici est installé sur tous les PC à leur prochaine mise à jour.
-depends=(hyprland quickshell greetd uwsm python limine efibootmgr snapper snap-pac btrfs-progs zram-generator networkmanager)
+depends=(hyprland quickshell greetd uwsm python limine refind efibootmgr snapper snap-pac btrfs-progs zram-generator networkmanager)
 options=(!strip !debug)
 _dossiers="etc/firefox etc/skel etc/xdg usr"
 # Propre à la session live : reste dans l'ISO

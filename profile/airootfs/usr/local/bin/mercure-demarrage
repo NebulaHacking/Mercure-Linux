@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""mercure-demarrage : le menu de démarrage (Limine) de Mercure.
+"""mercure-demarrage : les menus de démarrage de Mercure.
 
-  menu            réécrit le menu : Mercure, Windows, instantanés, noyau de secours
-  installer       pose Limine sur la partition EFI, puis écrit le menu
-  restaurer [N]   remet le système dans l'état de l'instantané N
+  menu                réécrit les menus : Mercure, autres systèmes, instantanés, noyau de secours
+  installer [apres]   pose les menus sur la partition EFI ; « apres » : sans passer devant le menu existant
+  restaurer [N]       remet le système dans l'état de l'instantané N
+
+rEFInd s'affiche à l'allumage : une grande icône par système. Limine, derrière « Revenir en arrière »,
+montre les instantanés et le noyau de secours. Il sert aussi de menu de secours si rEFInd manque.
 
 /boot (FAT32) garde chaque noyau avec son initramfs dans noyaux/<version>, tant qu'un
 instantané affiché en a besoin : un ancien système démarre donc avec son propre noyau.
@@ -17,6 +20,8 @@ from pathlib import Path
 BOOT, EFI, INSTANTANES = Path("/boot"), Path("/efi"), Path("/.snapshots")
 NOYAUX, FOND = BOOT / "noyaux", BOOT / "mercure/fond.jpg"
 LIMINE = Path("/usr/share/limine/BOOTX64.EFI")
+REFIND, VISUEL = Path("/usr/share/refind"), Path("/usr/share/mercure/demarrage")
+FOYER = EFI / "EFI/mercure"
 TYPE_EFI = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 MAX = 8                      # instantanés proposés dans le menu
 RESERVE = 200 * 1024 ** 2    # place toujours laissée libre sur /boot
@@ -77,37 +82,76 @@ def racine_noyau():
     return f"root=UUID={sortie('blkid', '-s', 'UUID', '-o', 'value', dev)}"
 
 
-def windows():
-    """Chaque Windows installé, trouvé par son chargeur sur une partition EFI."""
-    trouve, entrees = [], sortie("efibootmgr", "-v", ok=False).splitlines()
+CHARGEURS = ("shimx64.efi", "grubx64.efi", "systemd-bootx64.efi", "refind_x64.efi", "limine.efi", "limine_x64.efi", "elilo.efi")
+
+
+def enfant(dossier, nom):
+    """Un fichier dont la casse varie d'un système à l'autre."""
+    try:
+        return next((f for f in dossier.iterdir() if f.name.lower() == nom.lower()), None)
+    except OSError:
+        return None
+
+
+@contextmanager
+def lecture(dev):
+    # Déjà montée : c'est le cas quand Mercure partage la partition EFI d'un autre système
+    ici = sortie("findmnt", "-nfo", "TARGET", "-S", dev, ok=False).strip()
+    if ici:
+        yield Path(ici)
+        return
+    with tempfile.TemporaryDirectory() as d:
+        if subprocess.run(["mount", "-o", "ro", "-t", "vfat", dev, d], capture_output=True).returncode:
+            yield None
+            return
+        try:
+            yield Path(d)
+        finally:
+            subprocess.run(["umount", d])
+
+
+def systemes():
+    """Les autres systèmes installés, trouvés par leur chargeur sur chaque partition EFI.
+    Rend : Windows [(numéro, nom de l'entrée du firmware, partition)], les autres [(dossier, chargeur, partition)],
+    et les dossiers que rEFInd ne doit pas montrer une deuxième fois."""
+    wins, autres, doubles = [], [], []
+    entrees = sortie("efibootmgr", "-v", ok=False).splitlines()
     for ligne in sortie("lsblk", "-nrpo", "NAME,PARTTYPE,PARTUUID", ok=False).splitlines():
         champs = ligne.split(" ")
         if len(champs) < 3 or champs[1].lower() != TYPE_EFI:
             continue
         dev, uuid = champs[0], champs[2]
-        chargeur = "EFI/Microsoft/Boot/bootmgfw.efi"
-        # Déjà montée : c'est le cas quand Mercure partage la partition EFI de Windows
-        ici = sortie("findmnt", "-nfo", "TARGET", "-S", dev, ok=False).strip()
-        if ici:
-            la = Path(ici, chargeur).exists()
-        else:
-            with tempfile.TemporaryDirectory() as d:
-                if subprocess.run(["mount", "-o", "ro", "-t", "vfat", dev, d], capture_output=True).returncode:
+        with lecture(dev) as racine:
+            efi = racine and enfant(racine, "EFI")
+            if not efi:
+                continue
+            connus = []
+            for d in sorted(efi.iterdir()):
+                if not d.is_dir() or d.name.lower() in ("mercure", "boot"):
                     continue
-                try:
-                    la = Path(d, chargeur).exists()
-                finally:
-                    subprocess.run(["umount", d])
-        if not la:
-            continue
-        nom = None
-        for e in entrees:
-            m = re.match(r"Boot[0-9A-Fa-f]{4}\*? ([^\t]+)\t(.*)", e)
-            if m and uuid.lower() in m[2].lower() and "bootmgfw.efi" in m[2].lower():
-                nom = m[1].strip()
-                break
-        trouve.append((nom, uuid))
-    return trouve
+                if d.name.lower() == "microsoft":
+                    b = enfant(d, "Boot")
+                    if not (b and (f := enfant(b, "bootmgfw.efi"))):
+                        continue
+                    numero = nom = None
+                    for e in entrees:
+                        m = re.match(r"Boot([0-9A-Fa-f]{4})\*? ([^\t]+)\t(.*)", e)
+                        if m and uuid.lower() in m[3].lower() and "bootmgfw.efi" in m[3].lower():
+                            numero, nom = m[1], m[2].strip()
+                            break
+                    wins.append((numero, nom, uuid))
+                    doubles.append(f"{uuid}:/EFI/{d.name}/{b.name}")
+                    connus.append(f)
+                elif f := next(filter(None, (enfant(d, c) for c in CHARGEURS)), None):
+                    autres.append((d.name, f.name, uuid))
+                    doubles.append(f"{uuid}:/EFI/{d.name}")
+                    connus += filter(None, (enfant(d, c) for c in CHARGEURS))
+            # Le chargeur de secours : une copie d'un système déjà montré, ou le nôtre
+            boot = enfant(efi, "BOOT")
+            secours = boot and enfant(boot, "bootx64.efi")
+            if secours and (enfant(boot, "mercure") or any(pareil(f, secours) for f in connus)):
+                doubles.append(f"{uuid}:/EFI/{boot.name}")
+    return wins, autres, doubles
 
 
 # ── Noyaux et instantanés ────────────────────────────────────────────────────
@@ -201,7 +245,8 @@ def menu(systeme="/"):
     if fond.exists() and not pareil(fond, FOND):
         FOND.parent.mkdir(exist_ok=True)
         copier(fond, FOND)
-    snaps, wins = instantanes(), windows()
+    snaps, (wins, autres, doubles) = instantanes(), systemes()
+    visuel = poser_refind()
 
     def linux(titre, version, sous_volume, commentaire="", plus=""):
         return "\n".join(filter(None, [
@@ -210,7 +255,7 @@ def menu(systeme="/"):
             f"    cmdline: {racine} rootflags=subvol={sous_volume} rw quiet loglevel=3{plus}"])) + "\n"
 
     t = [f"""# Écrit par mercure-demarrage : toute modification sera remplacée.
-timeout: {5 if wins else 3}
+timeout: DELAI
 editor_enabled: no
 interface_branding: Mercure Linux
 interface_branding_colour: A9C8C0
@@ -228,21 +273,27 @@ term_palette_bright: 5A6664;E0A08C;C4DDD6;E6DDB8;A9C2D0;CDBFDC;C4DDD6;FFFFFF
     if not (ici.get("linux-zen") and pret(ici["linux-zen"])):
         raise Erreur("le noyau actuel manque dans /boot : le menu n'a pas été changé.")
     t.append(linux("/Mercure Linux", ici["linux-zen"], "/@"))
-    for i, (nom, uuid) in enumerate(wins):
+    for i, (_, nom, uuid) in enumerate(wins):
         titre = "/Windows" + (f" ({i + 1})" if i else "")
         # Par l'entrée du firmware quand elle existe : BitLocker voit alors un démarrage normal.
         t.append(f"{titre}\n    protocol: efi_boot_entry\n    entry: {nom}\n" if nom else
                  f"{titre}\n    protocol: efi\n    path: guid({uuid}):/EFI/Microsoft/Boot/bootmgfw.efi\n")
+    for dossier, chargeur, uuid in autres:
+        t.append(f"/{nom_lisible(dossier)}\n    protocol: efi\n    path: guid({uuid}):/EFI/{dossier}/{chargeur}\n")
     if snaps:
-        t.append("/Revenir en arrière\n    comment: Démarre un état précédent du système. Tes fichiers personnels ne changent pas.\n")
+        t.append("/PLIRevenir en arrière\n    comment: Démarre un état précédent du système. Tes fichiers personnels ne changent pas.\n")
         t += [linux(f"//{date(q)} - {quoi[:46]}", v, f"/@snapshots/{n}/snapshot", plus=f" mercure.instantane={n}") for n, q, quoi, v in snaps]
     if ici.get("linux-lts") and pret(ici["linux-lts"]):
         t.append(linux("/Mercure Linux (noyau de secours)", ici["linux-lts"], "/@", "Un noyau plus ancien et plus stable, si l'autre ne démarre pas."))
 
     texte = "\n".join(t)
-    ecrire(EFI / "EFI/mercure/limine.conf", texte)
+    seul = texte.replace("DELAI", "5" if wins or autres else "3").replace("/PLI", "/")
+    # Ouvert depuis rEFInd, il attend, et la liste des instantanés est dépliée
+    ecrire(FOYER / "limine.conf", texte.replace("DELAI", "no").replace("/PLI", "/+") if visuel else seul)
     if (EFI / "EFI/BOOT/mercure").exists():
-        ecrire(EFI / "EFI/BOOT/limine.conf", texte)
+        ecrire(EFI / "EFI/BOOT/limine.conf", seul)
+    if visuel:
+        ecrire(FOYER / "refind.conf", refind(ici["linux-zen"], f"{racine} rootflags=subvol=/@ rw quiet loglevel=3", wins, autres, doubles))
     # Les noyaux que plus rien n'utilise
     utiles = set(ici.values()) | {v for *_, v in snaps}
     for d in NOYAUX.iterdir():
@@ -250,6 +301,72 @@ term_palette_bright: 5A6664;E0A08C;C4DDD6;E6DDB8;A9C2D0;CDBFDC;C4DDD6;FFFFFF
             shutil.rmtree(d)
     if LIMINE.exists() and (EFI / "EFI/mercure/limine.efi").exists():
         poser_limine()
+        if visuel:
+            entree()   # un Mercure installé avant rEFInd passe au nouveau menu
+
+
+def nom_lisible(dossier):
+    connus = {"kali": "Kali Linux", "arch": "Arch Linux", "linuxmint": "Linux Mint", "opensuse": "openSUSE", "nixos": "NixOS",
+              "endeavouros": "EndeavourOS", "zorin": "Zorin OS", "redhat": "Red Hat", "blackarch": "BlackArch", "systemd": "Linux"}
+    cle = dossier.lower()
+    return "Pop!_OS" if cle.startswith("pop") else connus.get(cle, dossier.capitalize())
+
+
+def refind(version, options, wins, autres, doubles):
+    """Le menu à grandes icônes. Leur nom est dessiné dedans : rEFInd n'affiche pas les accents."""
+    def bloc(titre, icone, *lignes):
+        return "\n".join([f'menuentry "{titre}" {{', f"    icon /EFI/mercure/icons/os_{icone}.png", *(f"    {l}" for l in lignes), "}"]) + "\n"
+
+    boot, efi = partuuid(BOOT), partuuid(EFI)
+    b = [bloc("Mercure Linux", "mercure", f"volume {boot}", f"loader /noyaux/{version}/vmlinuz",
+              f"initrd /noyaux/{version}/initramfs.img", f'options "{options}"')]
+    for i, (numero, _, uuid) in enumerate(wins):
+        # Par l'entrée du firmware quand elle existe : BitLocker voit alors un démarrage normal.
+        b.append(bloc("Windows" + (f" {i + 1}" if i else ""), "win8", *([f"firmware_bootnum {numero}"] if numero else
+                      [f"volume {uuid}", "loader /EFI/Microsoft/Boot/bootmgfw.efi"])))
+    for dossier, chargeur, uuid in autres:
+        cle = "pop" if dossier.lower().startswith("pop") else dossier.lower()
+        icone = cle if (VISUEL / f"icons/os_{cle}.png").exists() else "linux"
+        b.append(bloc(dossier, icone, f"volume {uuid}", f"loader /EFI/{dossier}/{chargeur}"))
+    b.append(bloc("Retour", "retour", f"volume {efi}", "loader /EFI/mercure/limine.efi"))
+    return f"""# Écrit par mercure-demarrage : toute modification sera remplacée.
+timeout 8
+use_nvram false
+default_selection "Mercure Linux"
+use_graphics_for linux,windows,grub
+hideui singleuser,safemode,hwtest,hints,label,badges,editor
+banner fond.png
+banner_scale fillscreen
+icons_dir icons
+big_icon_size {256 if len(b) < 4 else 192}
+small_icon_size 48
+selection_big selection-grande.png
+selection_small selection-petite.png
+# rEFInd garde ses outils par défaut dans les places libres : on les remplit avec un outil absent
+showtools firmware,shutdown{",gdisk" * 14}
+# Un système installé plus tard est trouvé tout seul
+scanfor manual,internal,external
+scan_all_linux_kernels false
+dont_scan_volumes MERCUREBOOT
+dont_scan_dirs {",".join([f"{efi}:/EFI/mercure", *doubles])}
+
+""" + "\n".join(b)
+
+
+def poser_refind():
+    """Copie rEFInd et ses images à côté de Limine. Faux s'il manque, ou si la partition EFI est pleine."""
+    prog = REFIND / "refind_x64.efi"
+    if not (prog.exists() and VISUEL.is_dir()):
+        return False
+    fichiers = {FOYER / "refind_x64.efi": prog}
+    fichiers |= {FOYER / f.relative_to(VISUEL): f for f in VISUEL.rglob("*.png")}
+    a_copier = {c: f for c, f in fichiers.items() if not pareil(f, c)}
+    if sum(f.stat().st_size + 4096 for f in a_copier.values()) + 2 * 1024 ** 2 > shutil.disk_usage(EFI).free:
+        return (FOYER / "refind_x64.efi").exists()
+    for c, f in a_copier.items():
+        c.parent.mkdir(parents=True, exist_ok=True)
+        copier(f, c)
+    return True
 
 
 def poser_limine():
@@ -266,19 +383,39 @@ def poser_limine():
         marque.write_text("Ce chargeur appartient à Mercure Linux.\n")
 
 
-def installer():
+def entree(place=None):
+    """L'entrée « Mercure Linux » de la carte mère. place : 0 en premier, -1 en dernier, None garde sa place actuelle."""
+    chargeur = r"\EFI\mercure\refind_x64.efi" if (FOYER / "refind_x64.efi").exists() else r"\EFI\mercure\limine.efi"
+
+    def lire():
+        texte = sortie("efibootmgr", "-v", ok=False)
+        o = re.search(r"^BootOrder: (.*)$", texte, re.M)
+        return dict(re.findall(r"^Boot([0-9A-Fa-f]{4})\*? Mercure Linux(?:\t(.*))?$", texte, re.M)), o[1].split(",") if o else []
+
+    vieilles, ordre = lire()
+    if place is None:
+        if not vieilles or any(chargeur.lower() in (v or "").lower() for v in vieilles.values()):
+            return
+        place = next((i for i, n in enumerate(ordre) if n in vieilles), 0)
+    dev = sortie("findmnt", "-no", "SOURCE", "-M", str(EFI))
+    disque = sortie("lsblk", "-ndpo", "PKNAME", dev)
+    numero = Path(f"/sys/class/block/{Path(dev).name}/partition").read_text().strip()
+    # La nouvelle d'abord : à aucun moment Mercure ne disparaît de la liste
+    sortie("efibootmgr", "-q", "-C", "-d", disque, "-p", numero, "-L", "Mercure Linux", "-l", chargeur)
+    neuve = next(n for n in lire()[0] if n not in vieilles)
+    reste = [n for n in ordre if n not in vieilles and n != neuve]
+    reste.insert(len(reste) if place < 0 else place, neuve)
+    sortie("efibootmgr", "-q", "-o", ",".join(reste))
+    for n in vieilles:
+        sortie("efibootmgr", "-q", "-b", n, "-B", ok=False)
+
+
+def installer(apres=False):
     if not Path("/sys/firmware/efi").exists():
         raise Erreur("cet ordinateur n'a pas démarré en mode UEFI.")
     poser_limine()
     menu()
-    dev = sortie("findmnt", "-no", "SOURCE", "-M", str(EFI))
-    disque = sortie("lsblk", "-ndpo", "PKNAME", dev)
-    numero = Path(f"/sys/class/block/{Path(dev).name}/partition").read_text().strip()
-    for l in sortie("efibootmgr", ok=False).splitlines():
-        m = re.match(r"Boot([0-9A-Fa-f]{4})\*? Mercure Linux(\t|$)", l)
-        if m:
-            sortie("efibootmgr", "-q", "-b", m[1], "-B", ok=False)
-    sortie("efibootmgr", "-q", "-c", "-d", disque, "-p", numero, "-L", "Mercure Linux", "-l", r"\EFI\mercure\limine.efi")
+    entree(-1 if apres else 0)
 
 
 # ── Retour en arrière ────────────────────────────────────────────────────────
@@ -328,8 +465,8 @@ def main():
         case ["menu"]:
             if instantane_demarre() is None:
                 menu()
-        case ["installer"]:
-            installer()
+        case ["installer", *plus]:
+            installer(plus == ["apres"])
         case ["restaurer", n] if n.isdigit():
             restaurer(int(n))
         case _:

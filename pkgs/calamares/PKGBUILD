@@ -1,7 +1,7 @@
 # Calamares pour Mercure Linux. Construit par scripts/build-pkgs.sh, pas publié ailleurs.
 pkgname=mercure-calamares
 pkgver=3.4.3
-pkgrel=4
+pkgrel=5
 pkgdesc="Installateur Calamares, réduit aux modules de Mercure"
 arch=(x86_64)
 url="https://codeberg.org/Calamares/calamares"
@@ -11,7 +11,7 @@ depends=(kpmcore qt6-svg qt6-declarative yaml-cpp kcoreaddons ki18n kwidgetsaddo
 makedepends=(extra-cmake-modules qt6-tools ninja)
 source=("$url/releases/download/v$pkgver/calamares-$pkgver.tar.gz")
 sha256sums=(144cbbf6bdcebfb21685950db4f0777218519df095f62f4aa392f28348110d18)
-_garde="welcome locale keyboard partition users summary finished mount machineid fstab localecfg networkcfg hwclock shellprocess umount"
+_garde="welcome locale keyboard partition users summary finished packagechooser mount machineid fstab localecfg networkcfg hwclock shellprocess umount"
 prepare() {
   cd "calamares-$pkgver"
   # Palette sombre : les dessins de Calamares (barres de partitions) ne suivent pas la feuille de style.

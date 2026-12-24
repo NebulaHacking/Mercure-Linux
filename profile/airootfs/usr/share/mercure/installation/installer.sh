@@ -36,7 +36,7 @@ finir)
   sed -i 's/^SNAPPER_CONFIGS=.*/SNAPPER_CONFIGS="root"/' /etc/conf.d/snapper
   chmod 750 /.snapshots
   systemctl enable -q snapper-cleanup.timer fstrim.timer
-  /usr/local/bin/mercure-demarrage installer
+  /usr/local/bin/mercure-demarrage installer $([ "${2:-}" != apres ] || echo apres)
   snapper --no-dbus create -d "Mercure tout neuf" -u important=yes
   /usr/local/bin/mercure-demarrage menu
   rm -rf /usr/share/mercure/installation

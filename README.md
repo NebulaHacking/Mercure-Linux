@@ -4,16 +4,18 @@ Un système basé sur Arch Linux, avec son propre bureau « verre sombre et brum
 
 ![Le bureau de Mercure](docs/bureau.jpg)
 
-> **En développement.** L'installateur a été testé dans VirtualBox avec un faux disque Windows, pas encore sur un vrai PC ni avec un vrai Windows. Ne l'utilise pas sur un disque dont les données ne sont pas sauvegardées.
+> **En développement.** L'installateur a été testé dans VirtualBox avec un faux disque Windows et un faux disque Kali, pas encore sur un vrai PC ni avec de vrais systèmes. Ne l'utilise pas sur un disque dont les données ne sont pas sauvegardées.
 
 ## Ce qu'il contient
 
 - **Le bureau :** Hyprland, avec une barre, un dock, un lanceur, des notifications, un panneau de réglages, un écran de connexion et un verrouillage écrits pour Mercure en Quickshell.
 - **Mercure Hub :** une app pour installer les packs d'outils, morceau par morceau. La commande `mercure` fait la même chose dans un terminal.
 - **Le retour en arrière :** un instantané Btrfs est pris avant chaque opération sur les paquets. Si une mise à jour se passe mal, on redémarre sur l'état d'avant, puis on le restaure. Les fichiers personnels ne bougent pas.
-- **Le dual boot :** l'installateur peut prendre un disque entier ou réduire une partition existante. Windows apparaît dans le menu de démarrage.
+- **Le démarrage :** rEFInd affiche une grande icône par système : Mercure, Windows, Kali, Ubuntu et d'autres. L'installateur peut prendre un disque entier ou réduire une partition existante, et demande avant de passer devant un menu GRUB déjà installé.
 - **La sécurité :** pare-feu actif, chiffrement du disque en case à cocher.
 - **Un noyau de secours :** le noyau LTS reste dans le menu.
+
+![Le menu de démarrage](docs/menu-demarrage.jpg)
 
 | Mercure Hub | Installateur |
 |---|---|
@@ -79,7 +81,9 @@ Pour publier une version : `bash scripts/publier.sh`. GitHub construit alors le 
 
 ## La suite
 
-- Un menu de démarrage graphique avec rEFInd et de grandes icônes par système
 - L'installation sur une clé USB
-- L'installation à côté d'un autre Linux, et le triple boot
 - Les essais sur un vrai PC, puis Secure Boot
+
+## Crédits
+
+Les logos des autres systèmes dans le menu de démarrage viennent du thème d'icônes [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) (GPL-3.0). Ils appartiennent à leurs projets respectifs. Le menu utilise [rEFInd](https://www.rodsbooks.com/refind/) et [Limine](https://github.com/limine-bootloader/limine).
