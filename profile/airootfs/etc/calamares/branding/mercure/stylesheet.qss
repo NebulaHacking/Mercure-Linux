@@ -19,6 +19,12 @@ QLineEdit:disabled, QComboBox:disabled { color: #7d8a87; }
 QComboBox::drop-down { border: none; width: 26px; }
 QComboBox QAbstractItemView { background: #1f2a2b; border: 1px solid #3a4546; padding: 4px; }
 QListView, QTreeView, QTableView { background: #141b1c; border: 1px solid #2a3435; border-radius: 10px; padding: 4px; }
+#PackageChooserPage QListView { background: transparent; border: none; padding: 0; }
+#PackageChooserPage QListView::item { background: #1f2a2b; border: 1px solid #3a4546; border-radius: 14px; margin: 8px; padding: 18px 8px; }
+#PackageChooserPage QListView::item:hover { background: #263031; }
+#PackageChooserPage QListView::item:selected { background: #2b3a3a; border: 2px solid #a9c8c0; color: #e8edeb; }
+#PackageChooserPage #productName { font-size: 20px; font-weight: 600; }
+#PackageChooserPage #productDescription { color: #a3b0ac; padding: 0 110px; }
 QListView::item, QTreeView::item { padding: 5px; border-radius: 6px; }
 QListView::item:selected, QTreeView::item:selected { background: #a9c8c0; color: #101617; }
 QHeaderView::section { background: #1f2a2b; border: none; padding: 7px; color: #a3b0ac; }

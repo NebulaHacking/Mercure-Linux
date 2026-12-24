@@ -1,7 +1,7 @@
 # Calamares pour Mercure Linux. Construit par scripts/build-pkgs.sh, pas publié ailleurs.
 pkgname=mercure-calamares
 pkgver=3.4.3
-pkgrel=5
+pkgrel=6
 pkgdesc="Installateur Calamares, réduit aux modules de Mercure"
 arch=(x86_64)
 url="https://codeberg.org/Calamares/calamares"
@@ -26,6 +26,47 @@ prepare() {
   sed -i 's/setPen( Qt::black )/setPen( QColor( "#e8edeb" ) )/' src/modules/partition/gui/PartitionLabelsView.cpp
   # kpmcore écrit maintenant « Btrfs », les modules attendent « btrfs » : sans ça, /home n'est pas dans fstab.
   sed -i 's/return FileSystem::nameForType( t, { QStringLiteral( "C" ) } );/return FileSystem::nameForType( t, { QStringLiteral( "C" ) } ).toLower();/' src/libcalamares/partition/FileSystem.cpp
+  # Page « Démarrage » : deux cartes avec une petite icône, au lieu d'une liste et d'une image géante.
+  python - <<'PY'
+from pathlib import Path
+def ed(f, a, b):
+    p = Path("src/modules/packagechooser") / f; s = p.read_text(); assert s.count(a) == 1, (f, a); p.write_text(s.replace(a, b))
+ed("PackageChooserPage.cpp", "    ui->products->setMinimumWidth( 10 * Calamares::defaultFontHeight() );\n", """
+    auto* page = ui->horizontalLayout;
+    page->setDirection( QBoxLayout::TopToBottom );
+    page->setStretch( 0, 0 );
+    page->setStretch( 1, 0 );
+    page->setSpacing( 24 );
+    page->insertStretch( 0, 1 );
+    page->addStretch( 1 );
+    ui->verticalLayout->setSpacing( 10 );
+    ui->verticalLayout->setStretch( 1, 0 );
+    ui->productScreenshot->hide();
+    ui->productName->setAlignment( Qt::AlignCenter );
+    ui->productDescription->setAlignment( Qt::AlignHCenter | Qt::AlignTop );
+    ui->productDescription->setMinimumHeight( 70 );
+    ui->productDescription->setContentsMargins( 90, 0, 90, 0 );
+    ui->products->setViewMode( QListView::IconMode );
+    ui->products->setMovement( QListView::Static );
+    ui->products->setWrapping( false );
+    ui->products->setIconSize( QSize( 72, 72 ) );
+    ui->products->setGridSize( QSize( 250, 180 ) );
+    ui->products->setHorizontalScrollBarPolicy( Qt::ScrollBarAlwaysOff );
+    ui->products->setVerticalScrollBarPolicy( Qt::ScrollBarAlwaysOff );
+    ui->products->setFixedSize( 510, 186 );
+    page->setAlignment( ui->products, Qt::AlignHCenter );
+""")
+ed("PackageModel.cpp", "    if ( role == Qt::DisplayRole /* Also PackageNameRole */ )", """    if ( role == Qt::DecorationRole )
+    {
+        return QIcon( m_packages[ row ].screenshot );
+    }
+    if ( role == Qt::SizeHintRole )
+    {
+        return QSize( 250, 180 );
+    }
+    if ( role == Qt::DisplayRole /* Also PackageNameRole */ )""")
+p = Path("src/modules/packagechooser/PackageModel.cpp"); p.write_text(p.read_text().replace('#include "PackageModel.h"', '#include "PackageModel.h"\n\n#include <QIcon>', 1))
+PY
   grep -q 'toLower' src/libcalamares/partition/FileSystem.cpp
   grep -q 'a.setPalette' src/calamares/main.cpp
 }

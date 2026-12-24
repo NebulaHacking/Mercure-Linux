@@ -7,6 +7,15 @@ if [ ! -d /sys/firmware/efi ]; then
     exit 1
 fi
 pgrep -x calamares >/dev/null && exit 0
+# Un essai raté laisse deux partitions vides : on propose de les enlever, jamais sans demander.
+restes=/usr/share/mercure/installation/restes.sh
+trouve=$(sudo bash $restes 2>/dev/null)
+if [ -n "$trouve" ]; then
+    RESTES="$trouve" qs -p /usr/share/mercure/installation/restes.qml >/dev/null 2>&1
+    if [ $? = 10 ]; then
+        sudo bash $restes effacer || dire "Nettoyage impossible" "Rien d'autre n'a été modifié. Redémarre sur la clé et réessaie."
+    fi
+fi
 # Le clavier choisi dans l'installateur s'applique tout de suite, pour taper le bon mot de passe.
 f=/etc/X11/xorg.conf.d/00-keyboard.conf
 ( a=$(stat -c %Y $f 2>/dev/null); while sleep 1; do b=$(stat -c %Y $f 2>/dev/null); [ "$a" = "$b" ] || { a=$b; hyprctl reload >/dev/null; }; done ) & veille=$!

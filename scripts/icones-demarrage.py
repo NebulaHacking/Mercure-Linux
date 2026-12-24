@@ -98,6 +98,12 @@ sel.resize((S, S), Image.LANCZOS).save(sortie / "selection-grande.png", optimize
 p = Image.new("RGBA", (64 * 4, 64 * 4)); ImageDraw.Draw(p).rounded_rectangle((0, 0, 255, 255), 64, (169, 200, 192, 90))
 p.resize((64, 64), Image.LANCZOS).save(sortie / "selection-petite.png", optimize=True)
 
+# Cartes de la page « Démarrage » de l'installateur : sans tuile, la carte en fait office
+marque = racine / "profile/airootfs/etc/calamares/branding/mercure"
+for f, d in (("menu-mercure.png", '<path d="M20 6a12 12 0 0 0 24 0"/><circle cx="32" cy="29" r="11"/><path d="M32 40v18M23 49h18"/>'),
+             ("menu-actuel.png", '<rect x="6" y="10" width="52" height="44" rx="7"/><path d="M17 24h30M17 33h30M17 42h18"/>')):
+    im = Image.new("RGBA", (144, 144)); d = traits(d, 120); im.alpha_composite(d, ((144 - d.width) // 2, (144 - d.height) // 2)); im.save(marque / f, optimize=True)
+
 # Aperçu, pour vérifier à l'œil
 apercu = Image.open(racine / "profile/airootfs/usr/share/mercure/wallpapers/brume-floue.jpg").convert("RGBA").resize((1920, 1080))
 tous = sorted(ic.glob("os_*.png"))
