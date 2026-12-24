@@ -46,7 +46,7 @@ hl.layer_rule({ name = "mercure-shell", match = { namespace = "^mercure-(bar|doc
 
 hl.window_rule({ name = "mercure-hub", match = { class = "^mercure-hub$" }, float = true, size = { 1080, 720 }, center = true })
 
-hl.window_rule({ name = "mercure-installer", match = { class = "^(.*[Cc]alamares.*)$" }, float = true, size = { 1080, 720 }, center = true })
+hl.window_rule({ name = "mercure-installer", match = { class = "^(.*[Cc]alamares.*)$" }, float = true, size = { 1080, "min(900, monitor_h * 0.88)" }, center = true })
 
 -- Applications
 hl.bind(mod .. " + Return", app("kitty"))

@@ -11,5 +11,5 @@ pgrep -x calamares >/dev/null && exit 0
 f=/etc/X11/xorg.conf.d/00-keyboard.conf
 ( a=$(stat -c %Y $f 2>/dev/null); while sleep 1; do b=$(stat -c %Y $f 2>/dev/null); [ "$a" = "$b" ] || { a=$b; hyprctl reload >/dev/null; }; done ) & veille=$!
 trap 'kill $veille' EXIT
-sudo env WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" XDG_RUNTIME_DIR=/run QT_QPA_PLATFORM=wayland QT_STYLE_OVERRIDE=Fusion \
+sudo env -u DISPLAY WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" XDG_RUNTIME_DIR=/run QT_QPA_PLATFORM=wayland QT_STYLE_OVERRIDE=Fusion \
     QT_QPA_PLATFORMTHEME= LIBGL_ALWAYS_SOFTWARE="$LIBGL_ALWAYS_SOFTWARE" LANG="$LANG" calamares >/tmp/mercure-installer.log 2>&1

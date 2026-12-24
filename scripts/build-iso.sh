@@ -16,6 +16,14 @@ etc="$profile/airootfs/etc"
 # Nos paquets, pour la construction seulement
 [ -e /var/lib/mercure-depot/mercure.db ] || { echo "ÉCHEC : lance d'abord scripts/build-pkgs.sh" >&2; exit 1; }
 printf '\n[mercure]\nSigLevel = Optional TrustAll\nServer = file:///var/lib/mercure-depot\n' >> "$profile/pacman.conf"
+# Les fichiers du paquet mercure-systeme arrivent par pacman, pas par copie : sinon les mises à jour les refuseraient
+bash "$root/scripts/build-pkgs.sh" systeme
+( source "$root/pkgs/systeme/PKGBUILD"; a="$profile/airootfs"; g="$(mktemp -d)"
+  for f in $_live; do mkdir -p "$g/$(dirname "$f")"; mv "$a/$f" "$g/$f"; done
+  for d in $_dossiers; do rm -r "${a:?}/$d"; done; cp -r "$g/." "$a/"; rm -r "$g" )
+sed -i '\|"/usr/local/bin/|{/mercure-installer/!d}' "$profile/profiledef.sh"
+# Mises à jour de Mercure : la dernière release GitHub. Les paquets ne sont pas signés, seul HTTPS les protège.
+[ ! -s "$root/pkgs/adresse-depot" ] || printf '\n[mercure]\nSigLevel = Optional TrustAll\nServer = %s\n' "$(cat "$root/pkgs/adresse-depot")" >> "$etc/pacman.conf"
 sys="$etc/systemd/system"
 mkdir -p "$sys/multi-user.target.wants" "$sys/sysinit.target.wants" "$sys/bluetooth.target.wants"
 cp "$releng"/airootfs/etc/pacman.d/hooks/*.hook "$etc/pacman.d/hooks/"

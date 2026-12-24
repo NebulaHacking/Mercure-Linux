@@ -14,14 +14,16 @@ preparer)
   ;;
 finir)
   install -Dm644 /usr/share/mercure/installation/mkinitcpio.conf /etc/mkinitcpio.conf.d/mercure.conf
+  # Sans chiffrement, ce module afficherait une erreur à chaque démarrage
+  [[ $(findmnt -no SOURCE /) == /dev/mapper/* ]] || sed -i 's/ encrypt / /' /etc/mkinitcpio.conf.d/mercure.conf
   printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-mercure; chmod 440 /etc/sudoers.d/10-mercure
   # Outils de l'ISO et de l'installateur
   rm -rf /etc/pacman.d/gnupg; pacman-key --init >/dev/null 2>&1; pacman-key --populate >/dev/null 2>&1
-  outils="mercure-calamares mkinitcpio-archiso syslinux"
+  outils="mercure-calamares os-prober mkinitcpio-archiso syslinux"
   [ "$(systemd-detect-virt || true)" = oracle ] || outils="$outils virtualbox-guest-utils"
   [[ "$outils" == *virtualbox* ]] && rm -f /etc/systemd/system/multi-user.target.wants/vboxservice.service
   pacman -Rns --noconfirm $outils
-  rm -rf /etc/calamares /usr/local/bin/mercure-installer
+  rm -rf /etc/calamares /usr/local/bin/mercure-installer /version
   # Noyaux : l'ISO ne garde pas leurs images dans /boot
   for p in /usr/lib/modules/*/pkgbase; do
     n=$(<"$p"); cp "${p%pkgbase}vmlinuz" "/boot/vmlinuz-$n"

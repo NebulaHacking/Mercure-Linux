@@ -1,0 +1,22 @@
+# Tout ce qui fait Mercure : bureau, commandes, packs, menu de démarrage. Pris dans profile/airootfs.
+# C'est ce paquet qui apporte les nouveautés aux PC déjà installés. Construit par scripts/build-pkgs.sh.
+pkgname=mercure-systeme
+pkgver=${MERCURE_VERSION:-$(date +%Y.%m.%d.%H%M)}
+pkgrel=1
+pkgdesc="Mercure Linux : bureau, commande mercure, Mercure Hub, menu de démarrage"
+arch=(any)
+url="https://github.com/NebulaHacking/Mercure-Linux"
+license=(custom)
+# Un logiciel ajouté ici est installé sur tous les PC à leur prochaine mise à jour.
+depends=(hyprland quickshell greetd uwsm python limine efibootmgr snapper snap-pac btrfs-progs zram-generator networkmanager)
+options=(!strip !debug)
+_dossiers="etc/firefox etc/skel etc/xdg usr"
+# Propre à la session live : reste dans l'ISO
+_live="usr/share/mercure/installation usr/local/bin/mercure-installer usr/local/share/applications/mercure-installer.desktop"
+package() {
+  local d
+  for d in $_dossiers; do mkdir -p "$pkgdir/$d"; cp -r --no-preserve=all "$MERCURE_RACINE/profile/airootfs/$d/." "$pkgdir/$d/"; done
+  for d in $_live; do rm -r "$pkgdir/$d"; done
+  find "$pkgdir" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
+  chmod 755 "$pkgdir"/usr/local/bin/*
+}

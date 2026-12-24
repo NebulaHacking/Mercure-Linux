@@ -68,7 +68,7 @@ def partuuid(point):
 
 def racine_noyau():
     """Paramètres du noyau pour trouver la racine, chiffrée ou non."""
-    dev = sortie("findmnt", "-no", "SOURCE", "-M", "/").split("[")[0]
+    dev = sortie("findmnt", "-no", "SOURCE", "-M", str(INSTANTANES)).split("[")[0]   # « / » est une surcouche dans un instantané
     parents = [l.split() for l in sortie("lsblk", "-nspo", "NAME,TYPE", "--raw", dev).splitlines()]
     if parents and parents[0][1] == "crypt":
         uuid = sortie("cryptsetup", "luksUUID", parents[1][0])
@@ -85,13 +85,19 @@ def windows():
         if len(champs) < 3 or champs[1].lower() != TYPE_EFI:
             continue
         dev, uuid = champs[0], champs[2]
-        with tempfile.TemporaryDirectory() as d:
-            if subprocess.run(["mount", "-o", "ro", "-t", "vfat", dev, d], capture_output=True).returncode:
-                continue
-            try:
-                la = Path(d, "EFI/Microsoft/Boot/bootmgfw.efi").exists()
-            finally:
-                subprocess.run(["umount", d])
+        chargeur = "EFI/Microsoft/Boot/bootmgfw.efi"
+        # Déjà montée : c'est le cas quand Mercure partage la partition EFI de Windows
+        ici = sortie("findmnt", "-nfo", "TARGET", "-S", dev, ok=False).strip()
+        if ici:
+            la = Path(ici, chargeur).exists()
+        else:
+            with tempfile.TemporaryDirectory() as d:
+                if subprocess.run(["mount", "-o", "ro", "-t", "vfat", dev, d], capture_output=True).returncode:
+                    continue
+                try:
+                    la = Path(d, chargeur).exists()
+                finally:
+                    subprocess.run(["umount", d])
         if not la:
             continue
         nom = None
@@ -146,6 +152,18 @@ def place(besoin, sauf):
         raise Erreur("/boot est plein : le nouveau noyau n'a pas pu être rangé.")
 
 
+def avant(commande):
+    """« pacman -Syu » devient « avant une mise à jour ». snapper note la commande telle quelle."""
+    mots = commande.split()[1:]
+    options, noms = "".join(m for m in mots if m.startswith("-") and not m.startswith("--")), [m for m in mots if not m.startswith("-")]
+    if not commande.startswith("pacman ") or not options:
+        return "avant " + (commande or "un changement")
+    suite = " ".join(noms[:3]) + (f" et {len(noms) - 3} autres" if len(noms) > 3 else "")
+    if "R" in options:
+        return "avant de retirer " + suite
+    return "avant d'installer " + suite if noms else "avant une mise à jour"
+
+
 def instantanes():
     """Du plus récent au plus ancien : (numéro, date, description, version du noyau)."""
     r = []
@@ -162,7 +180,7 @@ def instantanes():
         version = noyaux(d / "snapshot").get("linux-zen")
         if version and pret(version):
             quoi = " ".join((x.findtext("description") or "").split())
-            r.append((int(d.name), quand, ("avant " if x.findtext("type") == "pre" else "") + (quoi or "instantané"), version))
+            r.append((int(d.name), quand, avant(quoi) if x.findtext("type") == "pre" else quoi or "instantané", version))
         if len(r) == MAX:
             break
     return r
@@ -197,6 +215,8 @@ editor_enabled: no
 interface_branding: Mercure Linux
 interface_branding_colour: A9C8C0
 interface_help_hidden: yes
+interface_help_colour: A9C8C0
+interface_help_colour_bright: E8EDEB
 wallpaper: {vol}:/mercure/fond.jpg
 wallpaper_style: stretched
 backdrop: 101617

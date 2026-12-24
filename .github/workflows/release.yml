@@ -1,0 +1,29 @@
+# Un tag vAAAA.MM.JJ.HHMM publie une version : les PC installés la reçoivent avec « mercure maj » ou « pacman -Syu ».
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  paquet:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git github-cli
+      - uses: actions/checkout@v4
+      - name: Construire le paquet et la base du dépôt
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ $TAG =~ ^v[0-9]{4}(\.[0-9]{2}){2}\.[0-9]{4}$ ]] || { echo "Tag attendu : vAAAA.MM.JJ.HHMM"; exit 1; }
+          MERCURE_VERSION=${TAG#v} bash scripts/build-pkgs.sh systeme
+          mkdir sortie; cp -L /var/lib/mercure-depot/{mercure.db,mercure.files,*.pkg.tar.zst} sortie/
+          (cd sortie; sha256sum -- * > SHA256SUMS)
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Mercure ${TAG#v}" --generate-notes --latest \
+            --notes "Sur un PC déjà installé : \`mercure maj\`, ou \`sudo pacman -Syu\`." sortie/*

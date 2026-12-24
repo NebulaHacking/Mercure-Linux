@@ -11,8 +11,11 @@ cryptsetup
 limine
 efibootmgr
 zram-generator
+# Mercure lui-même
+mercure-systeme
 # Installateur, construit par scripts/build-pkgs.sh
 mercure-calamares
+os-prober
 syslinux
 btrfs-progs
 dosfstools
